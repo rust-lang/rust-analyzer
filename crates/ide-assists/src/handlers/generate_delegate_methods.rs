@@ -698,7 +698,7 @@ struct Foo {
 }
 
 impl Foo {
-    $0pub fn test(self,b: &mut bar::Bar) -> bar::Bar {
+    $0pub fn test(self, b: &mut bar::Bar) -> bar::Bar {
         self.bar.test(b)
     }
 }
