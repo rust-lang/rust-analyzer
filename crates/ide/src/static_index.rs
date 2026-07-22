@@ -202,11 +202,9 @@ impl<'a> StaticIndex<'a> {
         let mut result = StaticIndexedFile { file_id, folds, tokens: vec![] };
 
         let mut add_token = |def: Definition<'a>, range: TextRange, scope_node: &SyntaxNode| {
-            let id = if let Some(it) = self.def_map.get(&def) {
-                *it
-            } else {
+            let id = *self.def_map.entry(def).or_insert_with(|| {
                 let nav = def.try_to_nav(&sema).map(UpmappingResult::call_site);
-                let it = self.tokens.insert(TokenStaticData {
+                self.tokens.insert(TokenStaticData {
                     documentation: documentation_for_definition(&sema, def, scope_node),
                     hover: hover_config.as_ref().map(|hover_config| {
                         hover_for_definition(
@@ -237,10 +235,8 @@ impl<'a> StaticIndex<'a> {
                         .map(|name| name.display(self.db, edition).to_string()),
                     signature: Some(def.label(self.db, display_target)),
                     kind: def_to_kind(self.db, def),
-                });
-                self.def_map.insert(def, it);
-                it
-            };
+                })
+            });
             let token = self.tokens.get_mut(id).unwrap();
             token.references.push(ReferenceData {
                 range: FileRange { range, file_id },
