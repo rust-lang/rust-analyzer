@@ -38,6 +38,7 @@ pub struct StaticIndex<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct StaticIndexConfig {
     pub include_hovers: bool,
+    pub include_folds: bool,
 }
 
 #[derive(Debug)]
@@ -173,7 +174,11 @@ pub enum VendoredLibrariesConfig<'a> {
 impl<'a> StaticIndex<'a> {
     fn add_file(&mut self, file_id: FileId) {
         let current_crate = crates_for(self.db, file_id).pop().map(Into::into);
-        let folds = self.analysis.folding_ranges(file_id, true).unwrap();
+        let folds = if self.config.include_folds {
+            self.analysis.folding_ranges(file_id, true).unwrap()
+        } else {
+            vec![]
+        };
         // hovers
         let sema = hir::Semantics::new(self.db);
         let root = sema.parse_guess_edition(file_id).syntax().clone();
@@ -392,7 +397,7 @@ mod tests {
         let s = StaticIndex::compute(
             &analysis,
             vendored_libs_config,
-            StaticIndexConfig { include_hovers: true },
+            StaticIndexConfig { include_hovers: true, include_folds: true },
         );
         let mut range_set: FxHashSet<_> = ranges.iter().map(|it| it.0).collect();
         for f in s.files {
@@ -422,7 +427,7 @@ mod tests {
         let s = StaticIndex::compute(
             &analysis,
             vendored_libs_config,
-            StaticIndexConfig { include_hovers: true },
+            StaticIndexConfig { include_hovers: true, include_folds: true },
         );
         let mut range_set: FxHashSet<_> = ranges.iter().map(|it| it.0).collect();
         for (_, t) in s.tokens.iter() {
@@ -451,7 +456,7 @@ mod tests {
         let s = StaticIndex::compute(
             &analysis,
             vendored_libs_config,
-            StaticIndexConfig { include_hovers: true },
+            StaticIndexConfig { include_hovers: true, include_folds: true },
         );
         let mut range_set: FxHashMap<_, i32> = ranges.iter().map(|it| (it.0, 0)).collect();
 

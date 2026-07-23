@@ -75,7 +75,7 @@ impl flags::Scip {
         let si = StaticIndex::compute(
             &analysis,
             vendored_libs_config,
-            StaticIndexConfig { include_hovers: false },
+            StaticIndexConfig { include_hovers: false, include_folds: false },
         );
 
         let metadata = scip_types::Metadata {
@@ -545,7 +545,7 @@ mod test {
             VendoredLibrariesConfig::Included {
                 workspace_root: &VfsPath::new_virtual_path("/workspace".to_owned()),
             },
-            StaticIndexConfig { include_hovers: false },
+            StaticIndexConfig { include_hovers: false, include_folds: false },
         );
 
         let FilePosition { file_id, offset } = position;
@@ -991,7 +991,7 @@ pub mod example_mod {
             VendoredLibrariesConfig::Included {
                 workspace_root: &VfsPath::new_virtual_path("/workspace".to_owned()),
             },
-            StaticIndexConfig { include_hovers: false },
+            StaticIndexConfig { include_hovers: false, include_folds: false },
         );
 
         let file = si.files.first().unwrap();
@@ -1015,7 +1015,7 @@ pub mod example_mod {
             VendoredLibrariesConfig::Included {
                 workspace_root: &VfsPath::new_virtual_path("/workspace".to_owned()),
             },
-            StaticIndexConfig { include_hovers: false },
+            StaticIndexConfig { include_hovers: false, include_folds: false },
         );
 
         let file = si.files.first().unwrap();
@@ -1044,7 +1044,7 @@ pub mod example_mod {
             VendoredLibrariesConfig::Included {
                 workspace_root: &VfsPath::new_virtual_path("/workspace".to_owned()),
             },
-            StaticIndexConfig { include_hovers: false },
+            StaticIndexConfig { include_hovers: false, include_folds: false },
         );
 
         let file = si.files.first().unwrap();
@@ -1077,7 +1077,7 @@ pub mod example_mod {
             VendoredLibrariesConfig::Included {
                 workspace_root: &VfsPath::new_virtual_path("/workspace".to_owned()),
             },
-            StaticIndexConfig { include_hovers: false },
+            StaticIndexConfig { include_hovers: false, include_folds: false },
         );
 
         let file = si.files.first().unwrap();

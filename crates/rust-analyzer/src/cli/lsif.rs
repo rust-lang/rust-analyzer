@@ -320,7 +320,7 @@ impl flags::Lsif {
         let si = StaticIndex::compute(
             &analysis,
             vendored_libs_config,
-            StaticIndexConfig { include_hovers: true },
+            StaticIndexConfig { include_hovers: true, include_folds: true },
         );
 
         let mut lsif = LsifManager::new(&analysis, db, &vfs, out);
