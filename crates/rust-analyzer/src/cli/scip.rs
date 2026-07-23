@@ -136,7 +136,7 @@ impl flags::Scip {
         // Generates symbols from token monikers.
         let mut symbol_generator = SymbolGenerator::default();
 
-        for StaticIndexedFile { file_id, tokens, .. } in si.files {
+        for StaticIndexedFile { file_id, tokens, .. } in si.files.into_values() {
             symbol_generator.clear_document_local_state();
 
             let Some(relative_path) = get_relative_filepath(&vfs, &root, file_id) else { continue };
@@ -552,7 +552,7 @@ mod test {
 
         let tokens_at_position = si
             .files
-            .into_iter()
+            .into_values()
             .filter(|file| file.file_id == file_id)
             .flat_map(|file| file.tokens)
             .filter(|(range, _token_id)| {
@@ -969,6 +969,70 @@ pub mod example_mod {
     }
 
     #[test]
+    fn include_macro() {
+        check_symbols(
+            r#"
+                //- minicore: include
+                //- /workspace/lib.rs crate:main
+                use core::include;
+
+                include!("included.rs");
+
+                //- /workspace/included.rs
+                struct Included$0;
+            "#,
+            &["rust-analyzer cargo main . lib/Included#"],
+        );
+    }
+
+    #[test]
+    fn include_macro_indirect() {
+        check_symbols(
+            r#"
+                //- minicore: include
+                //- /workspace/lib.rs crate:main
+                macro_rules! includer {
+                    () => {
+                        include!("include_intermediate.rs");
+                    };
+                }
+
+                includer!();
+
+                //- /workspace/include_intermediate.rs
+                include!("included.rs");
+
+                //- /workspace/included.rs
+                struct Included$0;
+            "#,
+            &["rust-analyzer cargo main . lib/Included#"],
+        );
+    }
+
+    #[test]
+    fn include_macro_multiple() {
+        check_symbols(
+            r#"
+                //- minicore: include
+                //- /workspace/lib.rs crate:main
+                mod a {
+                    include!("included.rs");
+                }
+                mod b {
+                    include!("included.rs");
+                }
+
+                //- /workspace/included.rs
+                struct Included$0;
+            "#,
+            &[
+                "rust-analyzer cargo main . lib/a/Included#",
+                "rust-analyzer cargo main . lib/b/Included#",
+            ],
+        );
+    }
+
+    #[test]
     fn documentation_matches_doc_comment() {
         let s = "/// foo\nfn bar() {}";
 
@@ -985,7 +1049,7 @@ pub mod example_mod {
             StaticIndexConfig { include_hovers: false, include_folds: false },
         );
 
-        let file = si.files.first().unwrap();
+        let file = si.files.values().next().unwrap();
         let (_, token_id) = file.tokens.get(1).unwrap(); // first token is file module, second is `bar`
         let token = si.tokens.get(*token_id).unwrap();
 
@@ -1009,7 +1073,7 @@ pub mod example_mod {
             StaticIndexConfig { include_hovers: false, include_folds: false },
         );
 
-        let file = si.files.first().unwrap();
+        let file = si.files.values().next().unwrap();
         let (_, token_id) = file.tokens.get(1).unwrap(); // first token is file module, second is `foo`
         let token = si.tokens.get(*token_id).unwrap();
 
@@ -1038,7 +1102,7 @@ pub mod example_mod {
             StaticIndexConfig { include_hovers: false, include_folds: false },
         );
 
-        let file = si.files.first().unwrap();
+        let file = si.files.values().next().unwrap();
         let token = file
             .tokens
             .iter()
@@ -1071,7 +1135,7 @@ pub mod example_mod {
             StaticIndexConfig { include_hovers: false, include_folds: false },
         );
 
-        let file = si.files.first().unwrap();
+        let file = si.files.values().next().unwrap();
         let token = file
             .tokens
             .iter()

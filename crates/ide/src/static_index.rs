@@ -1,9 +1,11 @@
 //! This module provides `StaticIndex` which is used for powering
 //! read-only code browsers and emitting LSIF
 
+use std::collections::VecDeque;
+
 use arrayvec::ArrayVec;
 use either::Either;
-use hir::{Crate, Module, Semantics, db::HirDatabase};
+use hir::{Crate, InFile, Module, Semantics, db::HirDatabase};
 use ide_db::{
     FileId, FileRange, FxHashMap, FxHashSet, RootDatabase,
     base_db::{SourceDatabase, VfsPath},
@@ -12,7 +14,9 @@ use ide_db::{
     famous_defs::FamousDefs,
     ra_fixture::RaFixtureConfig,
 };
-use syntax::{AstNode, NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken, TextRange};
+use syntax::{
+    AstNode, NodeOrToken, SyntaxKind, SyntaxNode, SyntaxToken, TextRange, ast::MacroCall,
+};
 
 use crate::navigation_target::UpmappingResult;
 use crate::{
@@ -27,7 +31,7 @@ use crate::{
 /// The intended use-case is powering read-only code browsers and emitting LSIF/SCIP.
 #[derive(Debug)]
 pub struct StaticIndex<'a> {
-    pub files: Vec<StaticIndexedFile>,
+    pub files: FxHashMap<FileId, StaticIndexedFile>,
     pub tokens: TokenStore,
     analysis: &'a Analysis,
     db: &'a RootDatabase,
@@ -174,11 +178,6 @@ pub enum VendoredLibrariesConfig<'a> {
 impl<'a> StaticIndex<'a> {
     fn add_file(&mut self, file_id: FileId) {
         let current_crate = crates_for(self.db, file_id).pop().map(Into::into);
-        let folds = if self.config.include_folds {
-            self.analysis.folding_ranges(file_id, true).unwrap()
-        } else {
-            vec![]
-        };
         // hovers
         let sema = hir::Semantics::new(self.db);
         let root = sema.parse_guess_edition(file_id).syntax().clone();
@@ -187,11 +186,6 @@ impl<'a> StaticIndex<'a> {
             Some(krate) => krate.to_display_target(sema.db),
             None => return,
         };
-        let tokens = root.descendants_with_tokens().filter_map(|it| match it {
-            syntax::NodeOrToken::Node(_) => None,
-            syntax::NodeOrToken::Token(it) if it.kind().is_trivia() => None,
-            syntax::NodeOrToken::Token(it) => Some(it),
-        });
         let hover_config = if self.config.include_hovers {
             Some(HoverConfig {
                 links_in_hover: true,
@@ -209,9 +203,11 @@ impl<'a> StaticIndex<'a> {
         } else {
             None
         };
-        let mut result = StaticIndexedFile { file_id, folds, tokens: vec![] };
 
-        let mut add_token = |def: Definition<'a>, range: TextRange, scope_node: &SyntaxNode| {
+        let mut add_token = |def: Definition<'a>,
+                             file: &mut StaticIndexedFile,
+                             range: TextRange,
+                             scope_node: &SyntaxNode| {
             let id = *self.def_map.entry(def).or_insert_with(|| {
                 let nav = def.try_to_nav(&sema).map(UpmappingResult::call_site);
                 self.tokens.insert(TokenStaticData {
@@ -219,7 +215,7 @@ impl<'a> StaticIndex<'a> {
                     hover: hover_config.as_ref().map(|hover_config| {
                         hover_for_definition(
                             &sema,
-                            file_id,
+                            file.file_id,
                             def,
                             None,
                             scope_node,
@@ -249,34 +245,91 @@ impl<'a> StaticIndex<'a> {
             });
             let token = self.tokens.get_mut(id).unwrap();
             token.references.push(ReferenceData {
-                range: FileRange { range, file_id },
+                range: FileRange { range, file_id: file.file_id },
                 is_definition: match def.try_to_nav(&sema).map(UpmappingResult::call_site) {
-                    Some(it) => it.file_id == file_id && it.focus_or_full_range() == range,
+                    Some(it) => it.file_id == file.file_id && it.focus_or_full_range() == range,
                     None => false,
                 },
             });
-            result.tokens.push((range, id));
+            file.tokens.push((range, id));
         };
 
         if let Some(module) = sema.file_to_module_def(file_id) {
             let def = Definition::Module(module);
             let range = root.text_range();
-            add_token(def, range, &root);
+            let folds = if self.config.include_folds {
+                self.analysis.folding_ranges(file_id, true).unwrap()
+            } else {
+                vec![]
+            };
+            let file = self.files.entry(file_id).or_insert(StaticIndexedFile {
+                file_id,
+                folds,
+                tokens: vec![],
+            });
+            add_token(def, file, range, &root);
         }
 
-        for token in tokens {
-            let range = token.text_range();
-            let node = token.parent().unwrap();
-            match hir::attach_db(self.db, || get_definitions(&sema, token.clone())) {
-                Some(defs) => {
-                    for (def, _) in defs {
-                        add_token(def, range, &node);
+        // The loop below will traverse all macro expansions, but only record tokens from the current file and include! calls.
+        #[derive(PartialEq, Eq, Clone, Copy)]
+        enum RootKind {
+            OnlyTraverse,
+            RecordTokens,
+        }
+
+        let mut roots = VecDeque::from([(root, RootKind::RecordTokens)]);
+        while let Some((root, root_kind)) = roots.pop_front() {
+            for node_or_token in root.descendants_with_tokens() {
+                match node_or_token {
+                    NodeOrToken::Token(token) if token.kind().is_trivia() => continue,
+
+                    NodeOrToken::Token(token) => {
+                        if root_kind != RootKind::RecordTokens {
+                            continue;
+                        }
+
+                        let Some(node) = token.parent() else {
+                            continue;
+                        };
+                        let Some(defs) =
+                            hir::attach_db(self.db, || get_definitions(&sema, token.clone()))
+                        else {
+                            continue;
+                        };
+
+                        let file_range = InFile::new(sema.hir_file_for(&node), token.text_range())
+                            .original_node_file_range_rooted(self.db);
+                        let file_id = file_range.file_id.file_id(self.db);
+                        let file = self.files.entry(file_id).or_insert_with(|| StaticIndexedFile {
+                            file_id,
+                            folds: self.analysis.folding_ranges(file_id, true).unwrap(),
+                            tokens: vec![],
+                        });
+
+                        for (def, _) in defs {
+                            add_token(def, file, file_range.range, &node);
+                        }
+                    }
+
+                    NodeOrToken::Node(node) => {
+                        let Some(macro_call) = MacroCall::cast(node) else {
+                            continue;
+                        };
+                        let Some(macro_call) = sema.to_def(&macro_call) else {
+                            continue;
+                        };
+
+                        let expansion = sema.parse_or_expand(macro_call.into());
+                        let root_kind = if macro_call.is_include_macro(self.db) {
+                            RootKind::RecordTokens
+                        } else {
+                            RootKind::OnlyTraverse
+                        };
+                        roots.push_front((expansion, root_kind));
                     }
                 }
-                None => continue,
-            };
+            }
         }
-        self.files.push(result);
     }
 
     pub fn compute(
@@ -301,7 +354,7 @@ impl<'a> StaticIndex<'a> {
                 !source_root.is_library || is_vendored
             });
             let mut this = StaticIndex {
-                files: vec![],
+                files: Default::default(),
                 tokens: Default::default(),
                 analysis,
                 db,
@@ -400,7 +453,7 @@ mod tests {
             StaticIndexConfig { include_hovers: true, include_folds: true },
         );
         let mut range_set: FxHashSet<_> = ranges.iter().map(|it| it.0).collect();
-        for f in s.files {
+        for f in s.files.into_values() {
             for (range, _) in f.tokens {
                 if range.start() == TextSize::from(0) {
                     // ignore whole file range corresponding to module definition

@@ -334,7 +334,7 @@ impl flags::Lsif {
                 version: Some(version().to_string()),
             }),
         }));
-        for file in si.files {
+        for file in si.files.into_values() {
             lsif.add_file(file);
         }
         for (id, token) in si.tokens.iter() {
