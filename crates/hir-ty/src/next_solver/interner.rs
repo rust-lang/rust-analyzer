@@ -1095,6 +1095,11 @@ impl<'db> Interner for DbInterner<'db> {
                 };
                 self.db.value_ty(id).expect("`SolverDefId::Ctor` should have a function-like ctor")
             }
+            SolverDefId::ConstId(id) => self.db.type_for_const(id),
+            SolverDefId::StaticId(id) => self.db.type_for_static(id),
+            // TODO: add `AnonConstId` to `ValueTyDefId` and then move this impl into `.value_ty()`?
+            // or add a `HirDatabase::type_for_anon_const` query?
+            SolverDefId::AnonConstId(id) => id.loc(self.db).ty.get(),
             _ => panic!("Unexpected def_id `{def_id:?}` provided for `type_of`"),
         }
     }
@@ -2015,22 +2020,9 @@ impl<'db> Interner for DbInterner<'db> {
         rustc_type_ir::AnonConstKind::GCE
     }
 
-    fn alias_ty_kind_from_def_id(self, def_id: Self::DefId) -> AliasTyKind<'db> {
-        match def_id {
-            SolverDefId::TypeAliasId(type_alias) => match type_alias.loc(self.db).container {
-                ItemContainerId::ExternBlockId(_) | ItemContainerId::ModuleId(_) => {
-                    AliasTyKind::Free { def_id: type_alias.into() }
-                }
-                ItemContainerId::ImplId(_) => AliasTyKind::Inherent { def_id: type_alias.into() },
-                ItemContainerId::TraitId(_) => {
-                    AliasTyKind::Projection { def_id: type_alias.into() }
-                }
-            },
-            SolverDefId::InternedOpaqueTyId(def_id) => {
-                AliasTyKind::Opaque { def_id: def_id.into() }
-            }
-            _ => unreachable!(),
-        }
+    fn def_span(self, _def_id: Self::DefId) -> Span {
+        // TODO
+        Span::Dummy
     }
 
     fn unevaluated_const_kind_from_def_id(self, def_id: Self::DefId) -> UnevaluatedConstKind<'db> {
