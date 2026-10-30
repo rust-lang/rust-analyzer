@@ -3,7 +3,7 @@
 use hir_def::signatures::{TraitSignature, TypeAliasSignature};
 use rustc_type_ir::{self as ty, ir_print::IrPrint};
 
-use crate::next_solver::TermId;
+use crate::next_solver::{AliasTermKind, FreeTyAliasId, InherentAssocTyId, TermId, TraitAssocTyId};
 
 use super::SolverDefId;
 use super::interner::DbInterner;
@@ -35,15 +35,19 @@ impl<'db> IrPrint<ty::AliasTerm<Self>> for DbInterner<'db> {
     }
 
     fn print_debug(t: &ty::AliasTerm<Self>, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        crate::with_attached_db(|db| match t.def_id() {
-            SolverDefId::TypeAliasId(id) => write!(
-                fmt,
-                "AliasTerm({:?}[{:?}])",
-                TypeAliasSignature::of(db, id).name.as_str(),
-                t.args
-            ),
-            SolverDefId::InternedOpaqueTyId(id) => {
-                write!(fmt, "AliasTerm({:?}[{:?}])", id, t.args)
+        crate::with_attached_db(|db| match t.kind {
+            AliasTermKind::ProjectionTy { def_id: TraitAssocTyId(id) }
+            | AliasTermKind::InherentTy { def_id: InherentAssocTyId(id) }
+            | AliasTermKind::FreeTy { def_id: FreeTyAliasId(id) } => {
+                write!(
+                    fmt,
+                    "AliasTerm({:?}[{:?}])",
+                    TypeAliasSignature::of(db, id).name.as_str(),
+                    t.args
+                )
+            }
+            AliasTermKind::OpaqueTy { def_id } => {
+                write!(fmt, "AliasTerm({:?}[{:?}])", def_id.0, t.args)
             }
             _ => panic!("Expected TypeAlias or OpaqueTy."),
         })
@@ -169,8 +173,8 @@ impl<'db> IrPrint<ty::ProjectionPredicate<Self>> for DbInterner<'db> {
         fmt: &mut std::fmt::Formatter<'_>,
     ) -> std::fmt::Result {
         crate::with_attached_db(|db| {
-            let id = match t.projection_term.def_id() {
-                SolverDefId::TypeAliasId(id) => id,
+            let id = match t.projection_term.kind {
+                AliasTermKind::FreeTy { def_id } => def_id.0,
                 _ => panic!("Expected trait."),
             };
             write!(
