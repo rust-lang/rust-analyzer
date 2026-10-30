@@ -15,13 +15,14 @@ impl<'db> IrPrint<ty::AliasTy<Self>> for DbInterner<'db> {
 
     fn print_debug(t: &ty::AliasTy<Self>, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         crate::with_attached_db(|db| match t.kind.def_id() {
-            SolverDefId::TypeAliasId(id) => fmt.write_str(&format!(
+            SolverDefId::TypeAliasId(id) => write!(
+                fmt,
                 "AliasTy({:?}[{:?}])",
                 TypeAliasSignature::of(db, id).name.as_str(),
                 t.args
-            )),
+            ),
             SolverDefId::InternedOpaqueTyId(id) => {
-                fmt.write_str(&format!("AliasTy({:?}[{:?}])", id, t.args))
+                write!(fmt, "AliasTy({:?}[{:?}])", id, t.args)
             }
             _ => panic!("Expected TypeAlias or OpaqueTy."),
         })
@@ -35,13 +36,14 @@ impl<'db> IrPrint<ty::AliasTerm<Self>> for DbInterner<'db> {
 
     fn print_debug(t: &ty::AliasTerm<Self>, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         crate::with_attached_db(|db| match t.def_id() {
-            SolverDefId::TypeAliasId(id) => fmt.write_str(&format!(
+            SolverDefId::TypeAliasId(id) => write!(
+                fmt,
                 "AliasTerm({:?}[{:?}])",
                 TypeAliasSignature::of(db, id).name.as_str(),
                 t.args
-            )),
+            ),
             SolverDefId::InternedOpaqueTyId(id) => {
-                fmt.write_str(&format!("AliasTerm({:?}[{:?}])", id, t.args))
+                write!(fmt, "AliasTerm({:?}[{:?}])", id, t.args)
             }
             _ => panic!("Expected TypeAlias or OpaqueTy."),
         })
@@ -55,21 +57,17 @@ impl<'db> IrPrint<ty::TraitRef<Self>> for DbInterner<'db> {
     fn print_debug(t: &ty::TraitRef<Self>, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         crate::with_attached_db(|db| {
             let trait_ = t.def_id.0;
-            let self_ty = &t.args.as_slice()[0];
-            let trait_args = &t.args.as_slice()[1..];
+            let (self_ty, trait_args) = t.args.as_slice().split_first().unwrap();
             if trait_args.is_empty() {
-                fmt.write_str(&format!(
-                    "{:?}: {}",
-                    self_ty,
-                    TraitSignature::of(db, trait_).name.as_str()
-                ))
+                write!(fmt, "{:?}: {}", self_ty, TraitSignature::of(db, trait_).name.as_str())
             } else {
-                fmt.write_str(&format!(
+                write!(
+                    fmt,
                     "{:?}: {}<{:?}>",
                     self_ty,
                     TraitSignature::of(db, trait_).name.as_str(),
                     trait_args
-                ))
+                )
             }
         })
     }
@@ -122,11 +120,12 @@ impl<'db> IrPrint<ty::ExistentialTraitRef<Self>> for DbInterner<'db> {
     ) -> std::fmt::Result {
         crate::with_attached_db(|db| {
             let trait_ = t.def_id.0;
-            fmt.write_str(&format!(
+            write!(
+                fmt,
                 "ExistentialTraitRef({:?}[{:?}])",
                 TraitSignature::of(db, trait_).name.as_str(),
                 t.args
-            ))
+            )
         })
     }
 }
@@ -147,12 +146,13 @@ impl<'db> IrPrint<ty::ExistentialProjection<Self>> for DbInterner<'db> {
                 TermId::TypeAliasId(id) => id,
                 _ => panic!("Expected trait."),
             };
-            fmt.write_str(&format!(
+            write!(
+                fmt,
                 "ExistentialProjection(({:?}[{:?}]) -> {:?})",
                 TypeAliasSignature::of(db, id).name.as_str(),
                 t.args,
                 t.term
-            ))
+            )
         })
     }
 }
@@ -173,12 +173,13 @@ impl<'db> IrPrint<ty::ProjectionPredicate<Self>> for DbInterner<'db> {
                 SolverDefId::TypeAliasId(id) => id,
                 _ => panic!("Expected trait."),
             };
-            fmt.write_str(&format!(
+            write!(
+                fmt,
                 "ProjectionPredicate(({:?}[{:?}]) -> {:?})",
                 TypeAliasSignature::of(db, id).name.as_str(),
                 t.projection_term.args,
                 t.term
-            ))
+            )
         })
     }
 }
