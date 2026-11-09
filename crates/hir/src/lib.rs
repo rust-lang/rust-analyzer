@@ -875,7 +875,7 @@ impl Field {
     pub fn ty<'db>(&self, db: &'db dyn HirDatabase) -> Type<'db> {
         let var_id = self.parent.into();
         let ty = db.field_types(var_id)[self.id].ty().instantiate_identity().skip_norm_wip();
-        Type::new(var_id.adt_id(db).into(), ty)
+        Type::new(db, var_id.adt_id(db).into(), ty)
     }
 
     pub fn layout<'db>(&self, db: &'db dyn HirDatabase) -> Result<Layout<'db>, LayoutError> {
@@ -1042,6 +1042,7 @@ impl Enum {
     pub fn variant_body_ty<'db>(self, db: &'db dyn HirDatabase) -> Type<'db> {
         let interner = DbInterner::new_no_crate(db);
         Type::no_params(
+            db,
             Type::builtin_type_crate(db),
             match EnumSignature::variant_body_type(db, self.id) {
                 layout::IntegerType::Pointer(sign) => match sign {
@@ -1464,7 +1465,7 @@ impl DefWithBody {
             let infer = InferenceResult::of(db, def_id);
             let def_id = def_id.generic_def(db);
 
-            infer.expression_types().map(move |(_, ty)| Type::new(def_id, ty))
+            infer.expression_types().map(move |(_, ty)| Type::new(db, def_id, ty))
         })
     }
 
@@ -1474,7 +1475,7 @@ impl DefWithBody {
             let infer = InferenceResult::of(db, def_id);
             let def_id = def_id.generic_def(db);
 
-            infer.pattern_types().map(move |(_, ty)| Type::new(def_id, ty))
+            infer.pattern_types().map(move |(_, ty)| Type::new(db, def_id, ty))
         })
     }
 
@@ -1484,7 +1485,7 @@ impl DefWithBody {
             let infer = InferenceResult::of(db, def_id);
             let def_id = def_id.generic_def(db);
 
-            infer.binding_types().map(move |(_, ty)| Type::new(def_id, ty))
+            infer.binding_types().map(move |(_, ty)| Type::new(db, def_id, ty))
         })
     }
 }
@@ -1553,7 +1554,7 @@ impl Function {
                 let callable_sig =
                     db.callable_item_signature(id.into()).instantiate_identity().skip_norm_wip();
                 let ty = Ty::new_fn_ptr(interner, callable_sig);
-                Type::new(id.into(), ty)
+                Type::new(db, id.into(), ty)
             }
             AnyFunctionId::BuiltinDeriveImplMethod { method, impl_ } => {
                 // Get the type for the trait function, as we can't get the type for the impl function
@@ -1602,7 +1603,7 @@ impl Function {
             if let ClauseKind::Projection(projection) = clause
                 && let Some(output_ty) = projection.term.as_type()
             {
-                return Some(Type::new(id.into(), output_ty));
+                return Some(Type::new(db, id.into(), output_ty));
             }
         }
         None
@@ -2446,7 +2447,11 @@ impl BuiltinType {
 
     pub fn ty<'db>(self, db: &'db dyn HirDatabase) -> Type<'db> {
         let interner = DbInterner::new_no_crate(db);
-        Type::no_params(Type::builtin_type_crate(db), Ty::from_builtin_type(interner, self.inner))
+        Type::no_params(
+            db,
+            Type::builtin_type_crate(db),
+            Ty::from_builtin_type(interner, self.inner),
+        )
     }
 
     pub fn name(self) -> Name {
@@ -3653,7 +3658,7 @@ impl TypeParam {
         let interner = DbInterner::new_no_crate(db);
         let index = hir_ide::type_or_const_param_idx(db, self.id.into());
         let ty = Ty::new_param(interner, self.id, index);
-        Type::new(self.id.parent(), ty)
+        Type::new(db, self.id.parent(), ty)
     }
 
     /// FIXME: this only lists trait bounds from the item defining the type
@@ -3676,7 +3681,7 @@ impl TypeParam {
         let ty = generic_arg_from_param(db, self.id.into())?;
         match ty.kind() {
             rustc_type_ir::GenericArgKind::Type(it) if !it.is_ty_error() => {
-                Some(Type::new(self.id.parent(), it))
+                Some(Type::new(db, self.id.parent(), it))
             }
             _ => None,
         }
@@ -3737,7 +3742,7 @@ impl ConstParam {
     }
 
     pub fn ty(self, db: &dyn HirDatabase) -> Type<'_> {
-        Type::new(self.id.parent(), db.const_param_ty(self.id))
+        Type::new(db, self.id.parent(), db.const_param_ty(self.id))
     }
 
     pub fn default(self, db: &dyn HirDatabase, display_target: DisplayTarget) -> Option<String> {
@@ -3959,7 +3964,7 @@ impl Impl {
         match self.id {
             AnyImplId::ImplId(id) => {
                 let ty = db.impl_self_ty(id).instantiate_identity().skip_norm_wip();
-                Type::new(id.into(), ty)
+                Type::new(db, id.into(), ty)
             }
             AnyImplId::BuiltinDeriveImplId(id) => {
                 let loc = id.loc(db);
@@ -4512,15 +4517,15 @@ impl<'db> PartialEq for Type<'db> {
 impl<'db> Eq for Type<'db> {}
 
 impl<'db> Type<'db> {
-    fn new(owner: GenericDefId, ty: Ty<'db>) -> Self {
+    fn new(_db: &'db dyn HirDatabase, owner: GenericDefId, ty: Ty<'db>) -> Self {
         Type { owner: TypeOwnerId::GenericDefId(owner), ty: EarlyBinder::bind(ty) }
     }
 
-    fn new_body(db: &dyn HirDatabase, owner: ExpressionStoreOwnerId, ty: Ty<'db>) -> Self {
-        Self::new(owner.generic_def(db), ty)
+    fn new_body(db: &'db dyn HirDatabase, owner: ExpressionStoreOwnerId, ty: Ty<'db>) -> Self {
+        Self::new(db, owner.generic_def(db), ty)
     }
 
-    fn no_params(krate: base_db::Crate, ty: Ty<'db>) -> Self {
+    fn no_params(_db: &'db dyn HirDatabase, krate: base_db::Crate, ty: Ty<'db>) -> Self {
         Type { owner: TypeOwnerId::NoParams(krate), ty: EarlyBinder::bind(ty) }
     }
 
@@ -4554,16 +4559,16 @@ impl<'db> Type<'db> {
                 GenericDefId::AdtId(AdtId::EnumId(it.lookup(db).parent))
             }
             ValueTyDefId::StaticId(it) => {
-                return Type::no_params(hir_def::HasModule::krate(&it, db), ty.skip_binder());
+                return Type::no_params(db, hir_def::HasModule::krate(&it, db), ty.skip_binder());
             }
         };
-        Type::new(def, ty.instantiate_identity().skip_norm_wip())
+        Type::new(db, def, ty.instantiate_identity().skip_norm_wip())
     }
 
     /// Replace any generic parameters with error types.
     pub fn instantiate_with_errors(&self, db: &'db dyn HirDatabase) -> Self {
         let interner = DbInterner::new_no_crate(db);
-        let krate = self.krate(interner.db());
+        let krate = self.krate(db);
         let args = match self.owner {
             TypeOwnerId::GenericDefId(def) => GenericArgs::error_for_item(interner, def.into()),
             TypeOwnerId::BuiltinDeriveImplId(def) => {
@@ -4571,7 +4576,7 @@ impl<'db> Type<'db> {
             }
             TypeOwnerId::NoParams(_) => GenericArgs::empty(),
         };
-        Type::no_params(krate, self.ty.instantiate(interner, args).skip_norm_wip())
+        Type::no_params(db, krate, self.ty.instantiate(interner, args).skip_norm_wip())
     }
 
     // FIXME: Find some way with const params, maybe even lifetimes?
@@ -4664,7 +4669,7 @@ impl<'db> Type<'db> {
 
     pub fn unknown(db: &'db dyn HirDatabase) -> Self {
         let interner = DbInterner::new_no_crate(db);
-        Type::no_params(Self::builtin_type_crate(db), Ty::new_error(interner, ErrorGuaranteed))
+        Type::no_params(db, Self::builtin_type_crate(db), Ty::new_error(interner, ErrorGuaranteed))
     }
 
     pub fn new_slice(db: &'db dyn HirDatabase, ty: Self) -> Self {
@@ -4698,7 +4703,7 @@ impl<'db> Type<'db> {
 
     pub fn new_unit(db: &'db dyn HirDatabase) -> Self {
         let interner = DbInterner::new_no_crate(db);
-        Type::no_params(Self::builtin_type_crate(db), Ty::new_unit(interner))
+        Type::no_params(db, Self::builtin_type_crate(db), Ty::new_unit(interner))
     }
 
     pub fn is_unit(&self) -> bool {
