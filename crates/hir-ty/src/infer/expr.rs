@@ -19,7 +19,7 @@ use hir_expand::name::Name;
 use rustc_ast_ir::Mutability;
 use rustc_hash::FxHashMap;
 use rustc_type_ir::{
-    InferTy, Interner,
+    InferTy, Interner, IsRigid,
     inherent::{IntoKind, Ty as _},
 };
 use stdx::never;
@@ -931,7 +931,12 @@ impl<'db> InferenceContext<'db> {
         self.table.register_bound(awaitee_ty, into_future, ObligationCause::new(expr));
         self.table.try_structurally_resolve_type(
             expr.into(),
-            Ty::new_projection(self.interner(), into_future_output.into(), [awaitee_ty]),
+            Ty::new_projection(
+                self.interner(),
+                IsRigid::No,
+                into_future_output.into(),
+                [awaitee_ty],
+            ),
         )
     }
 

@@ -43,7 +43,7 @@ use rustc_apfloat::{
 use rustc_ast_ir::FloatTy;
 use rustc_hash::FxHashSet;
 use rustc_type_ir::{
-    AliasTyKind, BoundVarIndexKind, CoroutineArgsParts, RegionKind, Upcast,
+    AliasTyKind, BoundVarIndexKind, CoroutineArgsParts, IsRigid, RegionKind, Upcast,
     inherent::{GenericArgs as _, IntoKind, Term as _, Ty as _, Tys as _},
 };
 use smallvec::SmallVec;
@@ -57,11 +57,11 @@ use crate::{
     layout::{RustcFieldIdx, VariantLayout},
     mir::{IsSigned, pad16},
     next_solver::{
-        AliasTy, Allocation, Clause, ClauseKind, Const, ConstKind, DbInterner,
-        ExistentialPredicate, FnSig, FreeConstAliasId, GeneralConstIdWrapper, GenericArg,
-        GenericArgKind, GenericArgs, InherentAssocConstId, ParamEnv, PolyFnSig, Region, Term,
-        TermId, TermKind, TraitAssocConstId, TraitPredicate, TraitRef, Ty, TyKind, TypingMode,
-        UnevaluatedConstKind, Unnormalized, ValTree,
+        AliasConst, AliasConstKind, AliasTy, Allocation, Clause, ClauseKind, Const, ConstKind,
+        DbInterner, ExistentialPredicate, FnSig, FreeConstAliasId, GeneralConstIdWrapper,
+        GenericArg, GenericArgKind, GenericArgs, InherentAssocConstId, ParamEnv, PolyFnSig, Region,
+        Term, TermId, TermKind, TraitAssocConstId, TraitPredicate, TraitRef, Ty, TyKind,
+        TypingMode, Unnormalized, ValTree,
         abi::Safety,
         infer::{DbInternerInferExt, traits::ObligationCause},
     },
@@ -676,6 +676,7 @@ impl<'db, T: HirDisplay<'db> + Internable> HirDisplay<'db> for Interned<T> {
 
 fn write_projection<'db>(
     f: &mut HirFormatter<'_, 'db>,
+    alias_is_rigid: IsRigid,
     alias: &AliasTy<'db>,
     needs_parens_if_multi: bool,
     def_id: TypeAliasId,
@@ -704,17 +705,14 @@ fn write_projection<'db>(
                         ClauseKind::TypeOutlives(t) => t.0,
                         _ => return false,
                     };
-                    let TyKind::Alias(a) = ty.kind() else {
-                        return false;
-                    };
-                    a == *alias
+                    ty.kind() == TyKind::Alias(alias_is_rigid, *alias)
                 })
                 .collect::<Vec<_>>();
             if !bounds.is_empty() {
                 return write_bounds_like_dyn_trait_with_prefix(
                     f,
                     "impl",
-                    Either::Left(Ty::new_alias(f.interner, *alias)),
+                    Either::Left(Ty::new_alias(f.interner, alias_is_rigid, *alias)),
                     &bounds,
                     SizedByDefault::NotSized,
                     needs_parens_if_multi,
@@ -768,7 +766,9 @@ impl<'db> HirDisplay<'db> for Const<'db> {
                 Ok(())
             }
             ConstKind::Value(value) => render_const_scalar_from_valtree(f, value.ty, value.value),
-            ConstKind::Unevaluated(unev) => {
+            // NOTE: for consts/statics, `is_rigid` is irrelevant; for anon consts, we don't
+            // attempt to normalize them anyway, so `is_rigid` is again irrelevant
+            ConstKind::Alias(_, unev) => {
                 let generic_def = match unev.kind {
                     UnevaluatedConstKind::Projection { def_id: TraitAssocConstId(id) }
                     | UnevaluatedConstKind::Inherent { def_id: InherentAssocConstId(id) }
@@ -1501,16 +1501,17 @@ impl<'db> HirDisplay<'db> for Ty<'db> {
 
                 hir_fmt_generics(f, parameters.as_slice(), Some(def.def_id().into()), None)?;
             }
-            TyKind::Alias(alias_ty @ AliasTy { kind: AliasTyKind::Projection { def_id }, .. }) => {
-                write_projection(f, &alias_ty, trait_bounds_need_parens, def_id.0)?
-            }
+            TyKind::Alias(
+                is_rigid,
+                alias_ty @ AliasTy { kind: AliasTyKind::Projection { def_id }, .. },
+            ) => write_projection(f, is_rigid, &alias_ty, trait_bounds_need_parens, def_id.0)?,
             TyKind::Foreign(alias) => {
                 let type_alias = TypeAliasSignature::of(db, alias.0);
                 f.start_location_link(alias.0.into());
                 write!(f, "{}", type_alias.name.display(f.db, f.edition()))?;
                 f.end_location_link();
             }
-            TyKind::Alias(alias_ty @ AliasTy { kind: AliasTyKind::Opaque { def_id }, .. }) => {
+            TyKind::Alias(_, alias_ty @ AliasTy { kind: AliasTyKind::Opaque { def_id }, .. }) => {
                 let opaque_ty_id = def_id.0;
                 if !f.display_kind.allows_opaque() {
                     return Err(HirDisplayError::DisplaySourceCodeError(

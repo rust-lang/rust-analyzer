@@ -132,11 +132,10 @@ pub fn impl_trait<'db>(
                 loc.adt,
                 GenericArgs::identity_for_item(interner, loc.adt.into()),
             );
-            EarlyBinder::bind(TraitRef::new_from_args(
+            EarlyBinder::bind(
                 interner,
-                trait_id.into(),
-                trait_args(loc.trait_, self_ty),
-            ))
+                TraitRef::new_from_args(interner, trait_id.into(), trait_args(loc.trait_, self_ty)),
+            )
         }
         BuiltinDeriveImplTrait::CoerceUnsized | BuiltinDeriveImplTrait::DispatchFromDyn => {
             let generic_params = GenericParams::of(db, loc.adt.into());
@@ -147,15 +146,17 @@ pub fn impl_trait<'db>(
                 coerce_pointee_params(interner, loc, generic_params, trait_id)
             else {
                 // Malformed derive.
-                return EarlyBinder::bind(TraitRef::new(
+                return EarlyBinder::bind(
                     interner,
-                    trait_id.into(),
-                    [self_ty, self_ty],
-                ));
+                    TraitRef::new(interner, trait_id.into(), [self_ty, self_ty]),
+                );
             };
             let changed_args = replace_pointee(interner, pointee_param_idx, new_param_ty, args);
             let changed_self_ty = Ty::new_adt(interner, loc.adt, changed_args);
-            EarlyBinder::bind(TraitRef::new(interner, trait_id.into(), [self_ty, changed_self_ty]))
+            EarlyBinder::bind(
+                interner,
+                TraitRef::new(interner, trait_id.into(), [self_ty, changed_self_ty]),
+            )
         }
     }
 }
@@ -166,7 +167,7 @@ pub fn impl_super_outlives<'db>(
     _id: BuiltinDeriveImplId,
 ) -> EarlyBinder<'db, &'db [Clause<'db>]> {
     // Currently no builtin-derived traits have super outlive bounds.
-    EarlyBinder::bind(&[])
+    EarlyBinder::bind_no_rigid_aliases(&[])
 }
 
 #[salsa::tracked(returns(ref))]
@@ -374,7 +375,7 @@ fn extend_assoc_type_bounds<'db>(
             if !t.has_type_flags(TypeFlags::HAS_TY_PROJECTION) {
                 return;
             }
-            if let TyKind::Alias(alias @ AliasTy { kind: AliasTyKind::Projection { .. }, .. }) =
+            if let TyKind::Alias(_, alias @ AliasTy { kind: AliasTyKind::Projection { .. }, .. }) =
                 t.kind()
                 && let TyKind::Param(_) = alias.self_ty().kind()
             {

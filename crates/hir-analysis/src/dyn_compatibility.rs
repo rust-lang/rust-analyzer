@@ -557,7 +557,8 @@ fn receiver_for_self_ty<'db>(
         if index == 0 { self_ty.into() } else { mk_param(interner, index, param) }
     });
 
-    let result = EarlyBinder::bind(receiver_ty).instantiate(interner, args).skip_norm_wip();
+    let result =
+        EarlyBinder::bind(interner, receiver_ty).instantiate(interner, args).skip_norm_wip();
     debug!(
         "receiver_for_self_ty({:?}, {:?}, {:?}) = {:?}",
         receiver_ty, self_ty, method_def_id, result
@@ -829,7 +830,7 @@ impl<'db> TypeVisitor<DbInterner<'db>> for IllegalSelfTypeVisitor<'db> {
             //     // We'll deny these later in their own pass
             //     ControlFlow::Continue(())
             // }
-            TyKind::Alias(proj @ AliasTy { kind: AliasTyKind::Projection { .. }, .. }) => {
+            TyKind::Alias(_, proj @ AliasTy { kind: AliasTyKind::Projection { .. }, .. }) => {
                 match self.allow_self_projections {
                     AllowSelfProjections::Yes => {
                         // Only walk contained types if the parent trait is not a supertrait.
@@ -935,7 +936,7 @@ impl<'db> TypeVisitor<DbInterner<'db>> for IllegalRpititVisitor<'db> {
     type Result = ControlFlow<MethodViolation>;
 
     fn visit_ty(&mut self, ty: Ty<'db>) -> Self::Result {
-        if let TyKind::Alias(AliasTy { kind: AliasTyKind::Opaque { def_id }, .. }) = ty.kind()
+        if let TyKind::Alias(_, AliasTy { kind: AliasTyKind::Opaque { def_id }, .. }) = ty.kind()
             && matches!(def_id.0.loc(self.db), ImplTraitId::ReturnTypeImplTrait(..))
         {
             ControlFlow::Break(MethodViolation::ReferencesImplTraitInTrait)

@@ -976,7 +976,7 @@ impl<'db> InferCtxt<'db> {
             ConstKind::Param(_)
             | ConstKind::Bound(_, _)
             | ConstKind::Placeholder(_)
-            | ConstKind::Unevaluated(_)
+            | ConstKind::Alias(_, _)
             | ConstKind::Value(_)
             | ConstKind::Error(_)
             | ConstKind::Expr(_) => ct,

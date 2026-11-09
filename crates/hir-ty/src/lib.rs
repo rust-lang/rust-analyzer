@@ -61,7 +61,7 @@ use mir::{MirEvalError, VTableMap};
 use rustc_abi::ExternAbi;
 use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use rustc_type_ir::{
-    BoundVarIndexKind, TypeSuperVisitable, TypeVisitableExt,
+    BoundVarIndexKind, IsRigid, TypeSuperVisitable, TypeVisitableExt,
     inherent::{IntoKind, Ty as _},
 };
 use salsa::SalsaValue;
@@ -433,6 +433,7 @@ pub fn callable_sig_from_fn_trait<'db>(
     let output_assoc_type = lang_items.FnOnceOutput?;
     let output_projection = Ty::new_alias(
         interner,
+        IsRigid::No,
         AliasTy::new(
             interner,
             rustc_type_ir::Projection { def_id: output_assoc_type.into() },

@@ -225,7 +225,7 @@ impl<'a, 'db> InspectCandidate<'a, 'db> {
                         "cannot use `instantiate_impl_args` with a `NormalizesTo` goal"
                     );
 
-                    return eager_resolve_vars(infcx, impl_args);
+                    return eager_resolve_vars(&infcx.0, impl_args);
                 }
                 inspect::ProbeStep::AddGoal(..) => {}
                 inspect::ProbeStep::MakeCanonicalResponse { .. }
@@ -448,7 +448,8 @@ impl<'a, 'db> InspectGoal<'a, 'db> {
             infcx,
             depth,
             orig_values,
-            goal: eager_resolve_vars(infcx, uncanonicalized_goal),
+            // TODO: `eager_resolve_vars`
+            goal: eager_resolve_vars(&infcx.0, uncanonicalized_goal),
             result,
             final_revision,
             normalizes_to_term_hack: term_hack_and_nested_certainty.map(|(n, _)| n),

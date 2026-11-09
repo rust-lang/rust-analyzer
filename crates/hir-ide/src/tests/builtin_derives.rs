@@ -153,49 +153,49 @@ struct WithGenerics<'a, T: Trait, const N: usize>(&'a [T; N], T::Assoc);
             Clause(Binder { value: ConstArgHasType(#2, usize), bound_vars: [] })
             Clause(Binder { value: TraitPredicate(#1: Sized, polarity:Positive), bound_vars: [] })
             Clause(Binder { value: TraitPredicate(#1: Debug, polarity:Positive), bound_vars: [] })
-            Clause(Binder { value: TraitPredicate(Alias(Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. }): Debug, polarity:Positive), bound_vars: [] })
+            Clause(Binder { value: TraitPredicate(Alias(No, Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. }): Debug, polarity:Positive), bound_vars: [] })
 
             Clause(Binder { value: TraitPredicate(#1: Trait, polarity:Positive), bound_vars: [] })
             Clause(Binder { value: ConstArgHasType(#2, usize), bound_vars: [] })
             Clause(Binder { value: TraitPredicate(#1: Sized, polarity:Positive), bound_vars: [] })
             Clause(Binder { value: TraitPredicate(#1: Clone, polarity:Positive), bound_vars: [] })
-            Clause(Binder { value: TraitPredicate(Alias(Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. }): Clone, polarity:Positive), bound_vars: [] })
+            Clause(Binder { value: TraitPredicate(Alias(No, Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. }): Clone, polarity:Positive), bound_vars: [] })
 
             Clause(Binder { value: TraitPredicate(#1: Trait, polarity:Positive), bound_vars: [] })
             Clause(Binder { value: ConstArgHasType(#2, usize), bound_vars: [] })
             Clause(Binder { value: TraitPredicate(#1: Sized, polarity:Positive), bound_vars: [] })
             Clause(Binder { value: TraitPredicate(#1: Copy, polarity:Positive), bound_vars: [] })
-            Clause(Binder { value: TraitPredicate(Alias(Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. }): Copy, polarity:Positive), bound_vars: [] })
+            Clause(Binder { value: TraitPredicate(Alias(No, Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. }): Copy, polarity:Positive), bound_vars: [] })
 
             Clause(Binder { value: TraitPredicate(#1: Trait, polarity:Positive), bound_vars: [] })
             Clause(Binder { value: ConstArgHasType(#2, usize), bound_vars: [] })
             Clause(Binder { value: TraitPredicate(#1: Sized, polarity:Positive), bound_vars: [] })
             Clause(Binder { value: TraitPredicate(#1: PartialEq<[#1]>, polarity:Positive), bound_vars: [] })
-            Clause(Binder { value: TraitPredicate(Alias(Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. }): PartialEq<[Alias(Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. })]>, polarity:Positive), bound_vars: [] })
+            Clause(Binder { value: TraitPredicate(Alias(No, Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. }): PartialEq<[Alias(No, Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. })]>, polarity:Positive), bound_vars: [] })
 
             Clause(Binder { value: TraitPredicate(#1: Trait, polarity:Positive), bound_vars: [] })
             Clause(Binder { value: ConstArgHasType(#2, usize), bound_vars: [] })
             Clause(Binder { value: TraitPredicate(#1: Sized, polarity:Positive), bound_vars: [] })
             Clause(Binder { value: TraitPredicate(#1: Eq, polarity:Positive), bound_vars: [] })
-            Clause(Binder { value: TraitPredicate(Alias(Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. }): Eq, polarity:Positive), bound_vars: [] })
+            Clause(Binder { value: TraitPredicate(Alias(No, Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. }): Eq, polarity:Positive), bound_vars: [] })
 
             Clause(Binder { value: TraitPredicate(#1: Trait, polarity:Positive), bound_vars: [] })
             Clause(Binder { value: ConstArgHasType(#2, usize), bound_vars: [] })
             Clause(Binder { value: TraitPredicate(#1: Sized, polarity:Positive), bound_vars: [] })
             Clause(Binder { value: TraitPredicate(#1: PartialOrd<[#1]>, polarity:Positive), bound_vars: [] })
-            Clause(Binder { value: TraitPredicate(Alias(Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. }): PartialOrd<[Alias(Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. })]>, polarity:Positive), bound_vars: [] })
+            Clause(Binder { value: TraitPredicate(Alias(No, Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. }): PartialOrd<[Alias(No, Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. })]>, polarity:Positive), bound_vars: [] })
 
             Clause(Binder { value: TraitPredicate(#1: Trait, polarity:Positive), bound_vars: [] })
             Clause(Binder { value: ConstArgHasType(#2, usize), bound_vars: [] })
             Clause(Binder { value: TraitPredicate(#1: Sized, polarity:Positive), bound_vars: [] })
             Clause(Binder { value: TraitPredicate(#1: Ord, polarity:Positive), bound_vars: [] })
-            Clause(Binder { value: TraitPredicate(Alias(Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. }): Ord, polarity:Positive), bound_vars: [] })
+            Clause(Binder { value: TraitPredicate(Alias(No, Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. }): Ord, polarity:Positive), bound_vars: [] })
 
             Clause(Binder { value: TraitPredicate(#1: Trait, polarity:Positive), bound_vars: [] })
             Clause(Binder { value: ConstArgHasType(#2, usize), bound_vars: [] })
             Clause(Binder { value: TraitPredicate(#1: Sized, polarity:Positive), bound_vars: [] })
             Clause(Binder { value: TraitPredicate(#1: Hash, polarity:Positive), bound_vars: [] })
-            Clause(Binder { value: TraitPredicate(Alias(Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. }): Hash, polarity:Positive), bound_vars: [] })
+            Clause(Binder { value: TraitPredicate(Alias(No, Alias { kind: Projection { def_id: TypeAliasId("Assoc") }, args: [#1], .. }): Hash, polarity:Positive), bound_vars: [] })
 
         "#]],
     );

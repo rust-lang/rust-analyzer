@@ -6,7 +6,7 @@ use base_db::Crate;
 use hir_def::{GenericParamId, TraitId};
 use rustc_hash::FxHashSet;
 use rustc_type_ir::{
-    TyVid, TypeFoldable, TypeVisitableExt,
+    IsRigid, TyVid, TypeFoldable, TypeVisitableExt,
     inherent::{Const as _, GenericArg as _, IntoKind, Ty as _},
     solve::Certainty,
 };
@@ -391,7 +391,7 @@ impl<'db> InferenceTable<'db> {
     ) -> Const<'db> {
         let ct = self.resolve_vars_with_obligations(ct);
 
-        if let ConstKind::Unevaluated(..) = ct.kind() {
+        if let ConstKind::Alias(IsRigid::No, ..) = ct.kind() {
             let result = self
                 .infer_ctxt
                 .at(&ObligationCause::new(sp), self.param_env)

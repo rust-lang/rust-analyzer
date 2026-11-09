@@ -1,6 +1,6 @@
 use hir_def::{TraitId, TypeAliasId};
 use macros::{TypeFoldable, TypeVisitable};
-use rustc_type_ir::{TypeFoldable, TypeVisitable};
+use rustc_type_ir::{TypeFoldable, TypeVisitable, set_aliases_to_non_rigid};
 use salsa::SalsaValue;
 
 use crate::next_solver::{
@@ -16,10 +16,12 @@ pub struct StoredEarlyBinder<T>(T);
 
 impl<T> StoredEarlyBinder<T> {
     #[inline]
-    pub fn bind<'db>(_cx: DbInterner<'db>, value: T) -> StoredEarlyBinder<<T as Storeable>::Stored>
+    pub fn bind<'db>(cx: DbInterner<'db>, value: T) -> StoredEarlyBinder<<T as Storeable>::Stored>
     where
         T: TypeFoldable<DbInterner<'db>> + Storeable,
     {
+        // Instantiation will require normalization.
+        let value = set_aliases_to_non_rigid(cx, value).skip_normalization();
         StoredEarlyBinder(value.store())
     }
 
@@ -28,6 +30,8 @@ impl<T> StoredEarlyBinder<T> {
     where
         T: TypeVisitable<DbInterner<'db>> + Storeable,
     {
+        use rustc_type_ir::TypeVisitableExt as _;
+        debug_assert!(!value.has_rigid_aliases());
         StoredEarlyBinder(value.store())
     }
 
@@ -46,7 +50,10 @@ impl<T> StoredEarlyBinder<T> {
     where
         R: TypeVisitable<DbInterner<'db>>,
     {
-        EarlyBinder::bind(f(&self.0))
+        // We got rid of rigid aliases inside `T` when `Self::bind` was called, and we trust `f`
+        // not to introduce any new rigid aliases. Worst case we hit the debug assertion inside
+        // `EarlyBinder::bind_no_rigid_aliases`.
+        EarlyBinder::bind_no_rigid_aliases(f(&self.0))
     }
 }
 
@@ -134,7 +141,13 @@ impl StoredFnSig {
                 sig.fn_sig_kind.abi(),
                 sig.fn_sig_kind.safety(),
                 sig.fn_sig_kind.c_variadic(),
-            ),
+                sig.fn_sig_kind.splatted(),
+                // this is used by `FnSigKind::new` to check the previous argument, but we know that
+                // the latter is valid (as it comes from an existing `FnSigKind`), so pass a dummy
+                // value
+                usize::MAX,
+            )
+            .expect("we copy an existing `FnSigKind` verbatim, so it should be valid"),
         }
     }
 

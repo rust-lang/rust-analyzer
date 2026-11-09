@@ -18,7 +18,7 @@ use hir_def::{
     type_ref::{TypeRef, TypeRefId},
 };
 use rustc_type_ir::{
-    AliasTerm, AliasTy, AliasTyKind,
+    AliasTerm, AliasTy, AliasTyKind, IsRigid,
     inherent::{GenericArgs as _, Region as _, Ty as _},
 };
 use smallvec::SmallVec;
@@ -223,6 +223,7 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
                                 );
                                 Ty::new_alias(
                                     interner,
+                                    IsRigid::No,
                                     AliasTy::new_from_args(
                                         interner,
                                         AliasTyKind::Projection { def_id: associated_ty.into() },
@@ -531,7 +532,7 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
                 let AssocTypeRef { assoc_type, args: trait_args } = assoc_type.get().skip_binder();
                 (
                     assoc_type,
-                    EarlyBinder::bind(trait_args)
+                    EarlyBinder::bind(interner, trait_args)
                         .instantiate(interner, impl_trait.args)
                         .skip_norm_wip(),
                 )
@@ -549,7 +550,8 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
             trait_args.iter().chain(substs.iter().skip(trait_args.len())),
         );
 
-        Ty::new_projection_from_args(interner, assoc_type.into(), substs)
+        // FIXME: wrap in `Unnormalized`
+        Ty::new_projection_from_args(interner, IsRigid::No, assoc_type.into(), substs)
     }
 
     fn lower_path_inner(&mut self, typeable: TyDefId, infer_args: bool, span: Span) -> Ty<'db> {
@@ -984,6 +986,7 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
                                 bound,
                                 Ty::new_alias(
                                     interner,
+                                    IsRigid::No,
                                     AliasTy::new_from_args(
                                         interner,
                                         AliasTyKind::Projection { def_id: associated_ty.into() },

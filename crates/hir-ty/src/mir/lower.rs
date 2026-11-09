@@ -22,7 +22,10 @@ use itertools::{EitherOrBoth, Itertools};
 use la_arena::{ArenaMap, RawIdx};
 use rustc_apfloat::Float;
 use rustc_hash::FxHashMap;
-use rustc_type_ir::inherent::{Const as _, GenericArgs as _, IntoKind, Ty as _};
+use rustc_type_ir::{
+    IsRigid,
+    inherent::{Const as _, GenericArgs as _, IntoKind, Ty as _},
+};
 use salsa::SalsaValue;
 use span::Edition;
 
@@ -49,8 +52,8 @@ use crate::{
         return_slot,
     },
     next_solver::{
-        Const, DbInterner, ParamConst, ParamEnv, Region, StoredGenericArgs, StoredTy, TyKind,
-        TypingMode, UnevaluatedConst, UnevaluatedConstKind,
+        AliasConst, AliasConstKind, Const, DbInterner, ParamConst, ParamEnv, Region,
+        StoredGenericArgs, StoredTy, TyKind, TypingMode,
         infer::{DbInternerInferExt, InferCtxt},
     },
 };
@@ -1395,11 +1398,13 @@ impl<'a, 'db> MirLowerCtx<'a, 'db> {
         const_id: GeneralConstId<'db>,
     ) -> Result<'db, Operand> {
         let interner = self.interner();
-        let konst = Const::new_unevaluated(
+        // FIXME: wrap in `Unnormalized`
+        let konst = Const::new_alias(
             interner,
-            UnevaluatedConst::new(
+            IsRigid::No,
+            AliasConst::new(
                 interner,
-                UnevaluatedConstKind::new_from_def_id(interner, const_id.into()),
+                AliasConstKind::new_from_def_id(interner, const_id.into()),
                 subst,
             ),
         );

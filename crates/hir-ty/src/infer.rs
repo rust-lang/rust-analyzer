@@ -64,7 +64,7 @@ use rustc_abi::TargetDataLayout;
 use rustc_ast_ir::Mutability;
 use rustc_hash::{FxHashMap, FxHashSet};
 use rustc_type_ir::{
-    AliasTyKind, TypeFoldable, TypeVisitableExt,
+    AliasTyKind, IsRigid, TypeFoldable, TypeVisitableExt,
     inherent::{GenericArgs as _, IntoKind, Ty as _},
 };
 use salsa::SalsaValue;
@@ -101,9 +101,9 @@ use crate::{
     },
     method_resolution::CandidateId,
     next_solver::{
-        AliasTy, Const, ConstKind, DbInterner, GenericArgs, Region, StoredFnSig, StoredGenericArg,
-        StoredGenericArgs, StoredTerm, StoredTy, StoredTys, Term, TermRefIdPacked, Ty, TyKind, Tys,
-        UnevaluatedConstKind,
+        AliasConstKind, AliasTy, Const, ConstKind, DbInterner, GenericArgs, Region, StoredFnSig,
+        StoredGenericArg, StoredGenericArgs, StoredTerm, StoredTy, StoredTys, Term,
+        TermRefIdPacked, Ty, TyKind, Tys,
         abi::Safety,
         default_types,
         infer::{InferCtxt, ObligationInspector, traits::ObligationCause},
@@ -2012,8 +2012,8 @@ impl<'db> InferenceContext<'db> {
         );
 
         if let Ok(konst) = konst
-            && let ConstKind::Unevaluated(konst) = konst.kind()
-            && let UnevaluatedConstKind::Anon { def_id } = konst.kind
+            && let ConstKind::Alias(_, konst) = konst.kind()
+            && let AliasConstKind::Anon { def_id } = konst.kind
             && let GeneralConstId::AnonConstId(konst) = def_id.0
         {
             self.defined_anon_consts.borrow_mut().push(konst);
@@ -2308,6 +2308,7 @@ impl<'db> InferenceContext<'db> {
                 );
                 let alias = Ty::new_alias(
                     interner,
+                    IsRigid::No,
                     AliasTy::new_from_args(
                         interner,
                         AliasTyKind::Projection { def_id: assoc_type.into() },

@@ -12,7 +12,7 @@ use rustc_abi::TargetDataLayout;
 use rustc_ast_ir::visit::VisitorResult;
 use rustc_type_ir::{
     BoundVar, BoundVarIndexKind, ConstVid, DebruijnIndex, FlagComputation, Flags,
-    GenericTypeVisitable, InferConst, TypeFoldable, TypeSuperFoldable, TypeSuperVisitable,
+    GenericTypeVisitable, InferConst, IsRigid, TypeFoldable, TypeSuperFoldable, TypeSuperVisitable,
     TypeVisitable, TypeVisitableExt, WithCachedTypeInfo, inherent::IntoKind, relate::Relate,
 };
 
@@ -29,8 +29,8 @@ use super::{DbInterner, ErrorGuaranteed, GenericArgs, Ty};
 pub use self::{int::*, valtree::*};
 
 pub type ConstKind<'db> = rustc_type_ir::ConstKind<DbInterner<'db>>;
-pub type UnevaluatedConst<'db> = rustc_type_ir::UnevaluatedConst<DbInterner<'db>>;
-pub type UnevaluatedConstKind<'db> = rustc_type_ir::UnevaluatedConstKind<DbInterner<'db>>;
+pub type AliasConst<'db> = rustc_type_ir::AliasConst<DbInterner<'db>>;
+pub type AliasConstKind<'db> = rustc_type_ir::AliasConstKind<DbInterner<'db>>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Const<'db> {
@@ -147,7 +147,7 @@ impl<'db> Const<'db> {
         match self.kind() {
             ConstKind::Param(_) | ConstKind::Placeholder(_) | ConstKind::Bound(..) => true,
             ConstKind::Infer(_)
-            | ConstKind::Unevaluated(..)
+            | ConstKind::Alias(..)
             | ConstKind::Value(_)
             | ConstKind::Error(_)
             | ConstKind::Expr(_) => false,
@@ -272,7 +272,7 @@ impl<'db> TypeSuperVisitable<DbInterner<'db>> for Const<'db> {
         visitor: &mut V,
     ) -> V::Result {
         match self.kind() {
-            ConstKind::Unevaluated(uv) => uv.visit_with(visitor),
+            ConstKind::Alias(_, ac) => ac.visit_with(visitor),
             ConstKind::Value(v) => v.visit_with(visitor),
             ConstKind::Expr(e) => e.visit_with(visitor),
             ConstKind::Error(e) => e.visit_with(visitor),
@@ -303,7 +303,7 @@ impl<'db> TypeSuperFoldable<DbInterner<'db>> for Const<'db> {
         folder: &mut F,
     ) -> Result<Self, F::Error> {
         let kind = match self.kind() {
-            ConstKind::Unevaluated(uv) => ConstKind::Unevaluated(uv.try_fold_with(folder)?),
+            ConstKind::Alias(is_rigid, ac) => ConstKind::Alias(is_rigid, ac.try_fold_with(folder)?),
             ConstKind::Value(v) => ConstKind::Value(v.try_fold_with(folder)?),
             ConstKind::Expr(e) => ConstKind::Expr(e.try_fold_with(folder)?),
 
@@ -320,7 +320,7 @@ impl<'db> TypeSuperFoldable<DbInterner<'db>> for Const<'db> {
         folder: &mut F,
     ) -> Self {
         let kind = match self.kind() {
-            ConstKind::Unevaluated(uv) => ConstKind::Unevaluated(uv.fold_with(folder)),
+            ConstKind::Alias(is_rigid, ac) => ConstKind::Alias(is_rigid, ac.fold_with(folder)),
             ConstKind::Value(v) => ConstKind::Value(v.fold_with(folder)),
             ConstKind::Expr(e) => ConstKind::Expr(e.fold_with(folder)),
 
@@ -382,8 +382,12 @@ impl<'db> rustc_type_ir::inherent::Const<DbInterner<'db>> for Const<'db> {
         Const::new(interner, ConstKind::Placeholder(param))
     }
 
-    fn new_unevaluated(interner: DbInterner<'db>, uv: UnevaluatedConst<'db>) -> Self {
-        Const::new(interner, ConstKind::Unevaluated(uv))
+    fn new_alias(
+        interner: DbInterner<'db>,
+        is_rigid: IsRigid,
+        alias_const: AliasConst<'db>,
+    ) -> Self {
+        Const::new(interner, ConstKind::Alias(is_rigid, alias_const))
     }
 
     fn new_expr(interner: DbInterner<'db>, expr: ExprConst) -> Self {

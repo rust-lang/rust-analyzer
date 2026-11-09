@@ -1589,7 +1589,8 @@ impl<'db> AnyDiagnostic<'db> {
             ExprOrPatId::ExprId(expr) => expr_syntax(expr),
             ExprOrPatId::PatId(pat) => pat_syntax(pat),
         };
-        let new_ty = |ty| Type { owner: type_owner, ty: EarlyBinder::bind(ty) };
+        let interner = DbInterner::new_with(db, krate);
+        let new_ty = |ty| Type { owner: type_owner, ty: EarlyBinder::bind(interner, ty) };
         let span_syntax = |span| Self::span_syntax(span, source_map);
         Some(match d {
             &InferenceDiagnostic::NoSuchField { field: expr, private, variant } => {

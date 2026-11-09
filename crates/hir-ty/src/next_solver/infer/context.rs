@@ -404,7 +404,7 @@ impl<'db> rustc_type_ir::InferCtxtLike for InferCtxt<'db> {
     fn opaques_with_sub_unified_hidden_type(
         &self,
         ty_vid: TyVid,
-    ) -> Vec<rustc_type_ir::AliasTy<Self::Interner>> {
+    ) -> Vec<rustc_type_ir::OpaqueAliasTy<Self::Interner>> {
         let ty_sub_vid = self.sub_unification_table_root_var(ty_vid);
         let inner = &mut *self.inner.borrow_mut();
         let mut type_variables = inner.type_variable_storage.with_log(&mut inner.undo_log);
@@ -415,9 +415,9 @@ impl<'db> rustc_type_ir::InferCtxtLike for InferCtxt<'db> {
                 if let TyKind::Infer(InferTy::TyVar(hidden_vid)) = hidden_ty.ty.kind() {
                     let opaque_sub_vid = type_variables.sub_unification_table_root_var(hidden_vid);
                     if opaque_sub_vid == ty_sub_vid {
-                        return Some(rustc_type_ir::AliasTy::new_from_args(
+                        return Some(rustc_type_ir::OpaqueAliasTy::new_opaque_from_args(
                             self.interner,
-                            rustc_type_ir::Opaque { def_id: key.def_id },
+                            key.def_id,
                             key.args,
                         ));
                     }

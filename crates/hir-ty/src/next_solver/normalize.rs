@@ -208,7 +208,7 @@ impl<'db> FallibleTypeFolder<DbInterner<'db>> for NormalizationFolder<'_, 'db> {
             return Ok(ct);
         }
 
-        let ConstKind::Unevaluated(..) = ct.kind() else { return ct.try_super_fold_with(self) };
+        let ConstKind::Alias(is_rigid, ..) = ct.kind() else { return ct.try_super_fold_with(self) };
 
         if ct.has_escaping_bound_vars() {
             let (ct, mapped_regions, mapped_types, mapped_consts) =

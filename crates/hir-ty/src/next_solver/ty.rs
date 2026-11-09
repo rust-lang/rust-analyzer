@@ -15,7 +15,7 @@ use rustc_abi::{ExternAbi, Float, Integer, Size};
 use rustc_ast_ir::{Mutability, try_visit, visit::VisitorResult};
 use rustc_type_ir::{
     BoundVar, BoundVarIndexKind, ClosureKind, DebruijnIndex, FlagComputation, Flags, FloatTy,
-    FloatVid, GenericTypeVisitable, InferTy, IntTy, IntVid, Interner, TyVid, TypeFoldable,
+    FloatVid, GenericTypeVisitable, InferTy, IntTy, IntVid, Interner, IsRigid, TyVid, TypeFoldable,
     TypeSuperFoldable, TypeSuperVisitable, TypeVisitable, TypeVisitableExt, TypeVisitor, UintTy,
     Upcast, WithCachedTypeInfo,
     inherent::{
@@ -190,11 +190,13 @@ impl<'db> Ty<'db> {
 
     pub fn new_opaque(
         interner: DbInterner<'db>,
+        is_rigid: IsRigid,
         def_id: InternedOpaqueTyId<'db>,
         args: GenericArgs<'db>,
     ) -> Self {
         Ty::new_alias(
             interner,
+            is_rigid,
             AliasTy::new_from_args(interner, AliasTyKind::Opaque { def_id: def_id.into() }, args),
         )
     }
@@ -760,7 +762,7 @@ impl<'db> Ty<'db> {
         let interner = DbInterner::new_no_crate(db);
 
         match self.kind() {
-            TyKind::Alias(AliasTy { kind: AliasTyKind::Opaque { def_id }, args, .. }) => Some(
+            TyKind::Alias(_, AliasTy { kind: AliasTyKind::Opaque { def_id }, args, .. }) => Some(
                 def_id
                     .0
                     .predicates(db)
@@ -918,7 +920,7 @@ impl<'db> TypeSuperVisitable<DbInterner<'db>> for Ty<'db> {
             TyKind::CoroutineWitness(_did, ref args) => args.visit_with(visitor),
             TyKind::Closure(_did, ref args) => args.visit_with(visitor),
             TyKind::CoroutineClosure(_did, ref args) => args.visit_with(visitor),
-            TyKind::Alias(ref data) => data.visit_with(visitor),
+            TyKind::Alias(is_rigid, ref data) => data.visit_with(visitor),
 
             TyKind::Pat(ty, pat) => {
                 try_visit!(ty.visit_with(visitor));
@@ -985,7 +987,7 @@ impl<'db> TypeSuperFoldable<DbInterner<'db>> for Ty<'db> {
             TyKind::CoroutineClosure(did, args) => {
                 TyKind::CoroutineClosure(did, args.try_fold_with(folder)?)
             }
-            TyKind::Alias(data) => TyKind::Alias(data.try_fold_with(folder)?),
+            TyKind::Alias(is_rigid, data) => TyKind::Alias(is_rigid, data.try_fold_with(folder)?),
             TyKind::Pat(ty, pat) => {
                 TyKind::Pat(ty.try_fold_with(folder)?, pat.try_fold_with(folder)?)
             }
@@ -1034,7 +1036,7 @@ impl<'db> TypeSuperFoldable<DbInterner<'db>> for Ty<'db> {
             TyKind::CoroutineClosure(did, args) => {
                 TyKind::CoroutineClosure(did, args.fold_with(folder))
             }
-            TyKind::Alias(data) => TyKind::Alias(data.fold_with(folder)),
+            TyKind::Alias(is_rigid, data) => TyKind::Alias(is_rigid, data.fold_with(folder)),
             TyKind::Pat(ty, pat) => TyKind::Pat(ty.fold_with(folder), pat.fold_with(folder)),
 
             TyKind::Bool
@@ -1139,8 +1141,8 @@ impl<'db> rustc_type_ir::inherent::Ty<DbInterner<'db>> for Ty<'db> {
         ty
     }
 
-    fn new_alias(interner: DbInterner<'db>, alias_ty: AliasTy<'db>) -> Self {
-        Ty::new(interner, TyKind::Alias(alias_ty))
+    fn new_alias(interner: DbInterner<'db>, is_rigid: IsRigid, alias_ty: AliasTy<'db>) -> Self {
+        Ty::new(interner, TyKind::Alias(is_rigid, alias_ty))
     }
 
     // NOTE: don't remove the `guar` param, as it will most likely be present in the `Ty::new_error`

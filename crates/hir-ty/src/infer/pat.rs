@@ -19,7 +19,7 @@ use hir_def::{
 use rustc_ast_ir::Mutability;
 use rustc_hash::FxHashMap;
 use rustc_type_ir::{
-    TypeVisitableExt as _,
+    IsRigid, TypeVisitableExt as _,
     inherent::{IntoKind as _, Ty as _},
 };
 use span::Edition;
@@ -1302,7 +1302,7 @@ impl<'db> InferenceContext<'db> {
         let interner = self.interner();
         self.table.register_bound(source_ty, deref_pure, ObligationCause::new(pat));
         // The expected type for the deref pat's inner pattern is `<expected as Deref>::Target`.
-        let target_ty = Ty::new_projection(interner, deref_target.into(), [source_ty]);
+        let target_ty = Ty::new_projection(interner, IsRigid::No, deref_target.into(), [source_ty]);
         self.table.try_structurally_resolve_type(pat.into(), target_ty)
     }
 

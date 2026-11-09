@@ -3,9 +3,10 @@
 use hir_def::signatures::{TraitSignature, TypeAliasSignature};
 use rustc_type_ir::{self as ty, ir_print::IrPrint};
 
-use crate::next_solver::{AliasTermKind, FreeTyAliasId, InherentAssocTyId, TermId, TraitAssocTyId};
+use crate::next_solver::{
+    AliasTermKind, AliasTyKind, FreeTyAliasId, InherentAssocTyId, TermId, TraitAssocTyId,
+};
 
-use super::SolverDefId;
 use super::interner::DbInterner;
 
 impl<'db> IrPrint<ty::AliasTy<Self>> for DbInterner<'db> {
@@ -14,17 +15,20 @@ impl<'db> IrPrint<ty::AliasTy<Self>> for DbInterner<'db> {
     }
 
     fn print_debug(t: &ty::AliasTy<Self>, fmt: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        crate::with_attached_db(|db| match t.kind.def_id() {
-            SolverDefId::TypeAliasId(id) => write!(
-                fmt,
-                "AliasTy({:?}[{:?}])",
-                TypeAliasSignature::of(db, id).name.as_str(),
-                t.args
-            ),
-            SolverDefId::InternedOpaqueTyId(id) => {
-                write!(fmt, "AliasTy({:?}[{:?}])", id, t.args)
+        crate::with_attached_db(|db| match t.kind {
+            AliasTyKind::Projection { def_id: TraitAssocTyId(id) }
+            | AliasTyKind::Inherent { def_id: InherentAssocTyId(id) }
+            | AliasTyKind::Free { def_id: FreeTyAliasId(id) } => {
+                write!(
+                    fmt,
+                    "AliasTy({:?}[{:?}])",
+                    TypeAliasSignature::of(db, id).name.as_str(),
+                    t.args
+                )
             }
-            _ => panic!("Expected TypeAlias or OpaqueTy."),
+            AliasTyKind::Opaque { def_id } => {
+                write!(fmt, "AliasTy({:?}[{:?}])", def_id.0, t.args)
+            }
         })
     }
 }

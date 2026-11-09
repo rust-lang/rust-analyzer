@@ -304,8 +304,8 @@ impl<'db> SourceAnalyzer<'db> {
         })
     }
 
-    pub(crate) fn ty(&self, _db: &'db dyn HirDatabase, ty: Ty<'db>) -> Type<'db> {
-        Type { owner: self.type_owner, ty: EarlyBinder::bind(ty) }
+    pub(crate) fn ty(&self, db: &'db dyn HirDatabase, ty: Ty<'db>) -> Type<'db> {
+        Type { owner: self.type_owner, ty: EarlyBinder::bind(DbInterner::new_no_crate(db), ty) }
     }
 
     pub(crate) fn def(
@@ -1459,11 +1459,10 @@ impl<'db> SourceAnalyzer<'db> {
                             PathResolution::Def(ModuleDef::Adt(adt_id.into())),
                         )
                     }
-                    TyKind::Alias(AliasTy {
-                        kind: AliasTyKind::Projection { def_id },
-                        args,
-                        ..
-                    }) => {
+                    TyKind::Alias(
+                        _,
+                        AliasTy { kind: AliasTyKind::Projection { def_id }, args, .. },
+                    ) => {
                         let assoc_id = def_id.0;
                         (
                             GenericSubstitution::new(assoc_id.into(), args, self.type_owner),

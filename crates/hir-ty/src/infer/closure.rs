@@ -373,18 +373,21 @@ impl<'db> InferenceContext<'db> {
         closure_kind: ClosureKind,
     ) -> (Option<PolyFnSig<'db>>, Option<rustc_type_ir::ClosureKind>) {
         match expected_ty.kind() {
-            TyKind::Alias(AliasTy { kind: rustc_type_ir::Opaque { def_id }, args, .. }) => self
-                .deduce_closure_signature_from_predicates(
-                    closure_expr,
-                    expected_ty,
-                    closure_kind,
-                    def_id
-                        .0
-                        .predicates(self.db)
-                        .iter_instantiated_copied(self.interner(), args.as_slice())
-                        .map(Unnormalized::skip_norm_wip)
-                        .map(|clause| clause.as_predicate()),
-                ),
+            TyKind::Alias(
+                _is_rigid,
+                AliasTy { kind: rustc_type_ir::Opaque { def_id }, args, .. },
+            ) => self.deduce_closure_signature_from_predicates(
+                closure_expr,
+                expected_ty,
+                closure_kind,
+                def_id
+                    .0
+                    .predicates(self.db)
+                    .iter_instantiated_copied(self.interner(), args.as_slice())
+                    // TODO: only skip normalizing if `is_rigid == Yes`?
+                    .map(Unnormalized::skip_norm_wip)
+                    .map(|clause| clause.as_predicate()),
+            ),
             TyKind::Dynamic(object_type, ..) => {
                 let sig = object_type.projection_bounds().into_iter().find_map(|pb| {
                     let pb = pb.with_self_ty(self.interner(), Ty::new_unit(self.interner()));
@@ -1062,13 +1065,17 @@ impl<'db> InferenceContext<'db> {
                 .obligations_for_self_ty(ret_vid, UseSubtyping::No)
                 .into_iter()
                 .find_map(|obligation| get_future_output(obligation.predicate))?,
-            TyKind::Alias(AliasTy { kind: AliasTyKind::Projection { .. }, .. }) => {
+            TyKind::Alias(_, AliasTy { kind: AliasTyKind::Projection { .. }, .. }) => {
                 return Some(self.types.types.error);
             }
-            TyKind::Alias(AliasTy { kind: AliasTyKind::Opaque { def_id }, args, .. }) => def_id
+            TyKind::Alias(
+                _alias_ty,
+                AliasTy { kind: AliasTyKind::Opaque { def_id }, args, .. },
+            ) => def_id
                 .0
                 .predicates(self.db)
                 .iter_instantiated_copied(self.interner(), &args)
+                // TODO: only skip normalizing if `is_rigid == Yes`?
                 .map(Unnormalized::skip_norm_wip)
                 .find_map(|p| get_future_output(p.as_predicate()))?,
             TyKind::Error(_) => return Some(ret_ty),

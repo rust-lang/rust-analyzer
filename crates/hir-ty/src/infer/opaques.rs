@@ -108,7 +108,7 @@ impl<'db> InferenceContext<'db> {
                         continue;
                     }
 
-                    let expected = EarlyBinder::bind(ty.ty)
+                    let expected = EarlyBinder::bind(interner, ty.ty)
                         .instantiate(interner, opaque_type_key.args)
                         .skip_norm_wip();
                     _ = self.demand_eqtype_fixme_no_diag(expected, hidden_type.ty);
