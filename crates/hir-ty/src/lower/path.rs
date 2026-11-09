@@ -177,6 +177,7 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
         infer_args: bool,
         span: Span,
     ) -> (Ty<'db>, Option<TypeNs>) {
+        let interner = self.ctx.interner;
         let remaining_segments = self.segments.skip(self.current_segment_idx + 1);
         tracing::debug!(?remaining_segments);
         let rem_seg_len = remaining_segments.len();
@@ -220,9 +221,9 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
                                         .chain(substitution.iter().skip(trait_ref.args.len())),
                                 );
                                 Ty::new_alias(
-                                    self.ctx.interner,
+                                    interner,
                                     AliasTy::new_from_args(
-                                        self.ctx.interner,
+                                        interner,
                                         AliasTyKind::Projection { def_id: associated_ty.into() },
                                         args,
                                     ),
@@ -254,8 +255,8 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
             }
             TypeNs::SelfType(impl_id) => self.ctx.db.impl_self_ty(impl_id).skip_binder(),
             TypeNs::AdtSelfType(adt) => {
-                let args = GenericArgs::identity_for_item(self.ctx.interner, adt.into());
-                Ty::new_adt(self.ctx.interner, adt, args)
+                let args = GenericArgs::identity_for_item(interner, adt.into());
+                Ty::new_adt(interner, adt, args)
             }
 
             TypeNs::AdtId(it) => self.lower_path_inner(it.into(), infer_args, span),
@@ -554,16 +555,17 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
     }
 
     fn lower_path_inner(&mut self, typeable: TyDefId, infer_args: bool, span: Span) -> Ty<'db> {
+        let interner = self.ctx.interner;
         let generic_def = match typeable {
             TyDefId::BuiltinType(builtinty) => {
-                return Ty::from_builtin_type(self.ctx.interner, builtinty);
+                return Ty::from_builtin_type(interner, builtinty);
             }
             TyDefId::AdtId(it) => it.into(),
             TyDefId::TypeAliasId(it) => it.into(),
         };
         let args = self.substs_from_path_segment(generic_def, infer_args, None, false, span);
         let ty = ty_query(self.ctx.db, typeable);
-        ty.instantiate(self.ctx.interner, args).skip_norm_wip()
+        ty.instantiate(interner, args).skip_norm_wip()
     }
 
     /// Collect generic arguments from a path into a `Substs`. See also
@@ -945,7 +947,7 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
                     let lifetime_elision =
                         if args_and_bindings.parenthesized == GenericArgsParentheses::ParenSugar {
                             // `Fn()`-style generics are elided like functions. This is `Output` (we lower to it in hir-def).
-                            LifetimeElisionKind::for_fn_ret(self.ctx.interner)
+                            LifetimeElisionKind::for_fn_ret(interner)
                         } else {
                             self.ctx.lifetime_elision
                         };
@@ -983,9 +985,9 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
                             .lower_type_bound(
                                 bound,
                                 Ty::new_alias(
-                                    self.ctx.interner,
+                                    interner,
                                     AliasTy::new_from_args(
-                                        self.ctx.interner,
+                                        interner,
                                         AliasTyKind::Projection { def_id: associated_ty.into() },
                                         args,
                                     ),

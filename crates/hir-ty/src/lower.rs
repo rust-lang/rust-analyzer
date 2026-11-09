@@ -631,7 +631,7 @@ impl<'db, 'a> TyLoweringContext<'db, 'a> {
             }
             TypeRef::Reference(ref_) => {
                 let inner_ty = self.lower_ty(ref_.ty);
-                // FIXME: It should infer the eldided lifetimes instead of stubbing with error
+                // FIXME: It should infer the elided lifetimes instead of stubbing with error
                 let lifetime =
                     ref_.lifetime.map_or(self.types.regions.error, |lr| self.lower_lifetime(lr));
                 Ty::new_ref(interner, lifetime, inner_ty, lower_mutability(ref_.mutability))
