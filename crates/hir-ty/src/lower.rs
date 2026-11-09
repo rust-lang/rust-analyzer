@@ -1961,7 +1961,7 @@ impl FieldType {
 
     #[inline]
     pub fn default<'db>(&self) -> Option<EarlyBinder<'db, Const<'db>>> {
-        self.default.as_ref().map(|default| default.get_with(|it| it.as_ref()))
+        self.default.as_ref().map(|default| default.get())
     }
 }
 

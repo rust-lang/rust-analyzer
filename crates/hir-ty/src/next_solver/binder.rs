@@ -3,9 +3,9 @@ use macros::{TypeFoldable, TypeVisitable};
 use salsa::SalsaValue;
 
 use crate::next_solver::{
-    Binder, Clauses, DbInterner, EarlyBinder, FnSig, FnSigKind, GenericArg, PolyFnSig,
-    StoredBoundVarKinds, StoredClauses, StoredGenericArg, StoredGenericArgs, StoredTy, StoredTys,
-    TraitRef, Ty,
+    Binder, Clauses, Const, DbInterner, EarlyBinder, FnSig, FnSigKind, GenericArg, PolyFnSig,
+    StoredBoundVarKinds, StoredClauses, StoredConst, StoredGenericArg, StoredGenericArgs, StoredTy,
+    StoredTys, TraitRef, Ty,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, SalsaValue)]
@@ -36,6 +36,13 @@ impl<T> StoredEarlyBinder<T> {
 impl StoredEarlyBinder<StoredTy> {
     #[inline]
     pub fn get<'db>(&self) -> EarlyBinder<'db, Ty<'db>> {
+        self.get_with(|it| it.as_ref())
+    }
+}
+
+impl StoredEarlyBinder<StoredConst> {
+    #[inline]
+    pub fn get<'db>(&self) -> EarlyBinder<'db, Const<'db>> {
         self.get_with(|it| it.as_ref())
     }
 }
