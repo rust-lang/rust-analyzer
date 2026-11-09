@@ -1,20 +1,34 @@
 use hir_def::{TraitId, TypeAliasId};
 use macros::{TypeFoldable, TypeVisitable};
+use rustc_type_ir::{TypeFoldable, TypeVisitable};
 use salsa::SalsaValue;
 
 use crate::next_solver::{
     Binder, Clauses, Const, DbInterner, EarlyBinder, FnSig, FnSigKind, GenericArg, GenericArgs,
     PolyFnSig, StoredBoundVarKinds, StoredClauses, StoredConst, StoredGenericArg,
-    StoredGenericArgs, StoredTy, StoredTys, TraitRef, Ty,
+    StoredGenericArgs, StoredTy, StoredTys, TraitRef, Ty, storeable::Storeable,
 };
 
+/// This is identical to [`rustc_type_ir::EarlyBinder`]. The reason we use is technical: we can't
+/// store `EarlyBinder` in queries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, SalsaValue)]
 pub struct StoredEarlyBinder<T>(T);
 
 impl<T> StoredEarlyBinder<T> {
     #[inline]
-    pub fn bind(value: T) -> Self {
-        Self(value)
+    pub fn bind<'db>(_cx: DbInterner<'db>, value: T) -> StoredEarlyBinder<<T as Storeable>::Stored>
+    where
+        T: TypeFoldable<DbInterner<'db>> + Storeable,
+    {
+        StoredEarlyBinder(value.store())
+    }
+
+    #[inline]
+    pub fn bind_no_rigid_aliases<'db>(value: T) -> StoredEarlyBinder<<T as Storeable>::Stored>
+    where
+        T: TypeVisitable<DbInterner<'db>> + Storeable,
+    {
+        StoredEarlyBinder(value.store())
     }
 
     #[inline]
@@ -28,7 +42,10 @@ impl<T> StoredEarlyBinder<T> {
     }
 
     #[inline]
-    pub fn get_with<'db, 'a, R>(&'a self, f: impl FnOnce(&'a T) -> R) -> EarlyBinder<'db, R> {
+    pub fn get_with<'db, 'a, R>(&'a self, f: impl FnOnce(&'a T) -> R) -> EarlyBinder<'db, R>
+    where
+        R: TypeVisitable<DbInterner<'db>>,
+    {
         EarlyBinder::bind(f(&self.0))
     }
 }
@@ -164,7 +181,8 @@ pub struct StoredAssocTypeRef {
 
 impl StoredAssocTypeRef {
     #[inline]
-    pub fn new<'db>(assoc_type: TypeAliasId, args: GenericArgs<'db>) -> Self {
+    pub fn new<'db>(assoc_type_ref: AssocTypeRef<'db>) -> Self {
+        let AssocTypeRef { assoc_type, args } = assoc_type_ref;
         Self { assoc_type, args: args.store() }
     }
 

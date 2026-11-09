@@ -106,8 +106,9 @@ pub(crate) fn rpit_hidden_types(
 ) -> ArenaMap<ImplTraitIdx, StoredEarlyBinder<StoredTy>> {
     let infer = InferenceResult::of(db, DefWithBodyId::from(function));
     let mut result = ArenaMap::new();
+    let interner = DbInterner::new_no_crate(db);
     for (opaque, hidden_type) in infer.return_position_impl_trait_types(db) {
-        result.insert(opaque, StoredEarlyBinder::bind(hidden_type.store()));
+        result.insert(opaque, StoredEarlyBinder::bind(interner, hidden_type));
     }
     result.shrink_to_fit();
     result
@@ -146,7 +147,7 @@ pub(crate) fn tait_hidden_types(
             let hidden_type = infcx.insert_type_vars(hidden_type.as_ref());
             match result.entry(opaque_idx) {
                 la_arena::Entry::Vacant(entry) => {
-                    entry.insert(StoredEarlyBinder::bind(hidden_type.store()));
+                    entry.insert(StoredEarlyBinder::bind(interner, hidden_type));
                 }
                 la_arena::Entry::Occupied(entry) => {
                     _ = ocx.eq(
@@ -168,14 +169,15 @@ pub(crate) fn tait_hidden_types(
         match result.entry(idx) {
             la_arena::Entry::Vacant(entry) => {
                 entry.insert(StoredEarlyBinder::bind(
-                    Ty::new_error(interner, ErrorGuaranteed).store(),
+                    interner,
+                    Ty::new_error(interner, ErrorGuaranteed),
                 ));
             }
             la_arena::Entry::Occupied(mut entry) => {
                 let hidden_type = entry.get().get().skip_binder();
                 let hidden_type =
                     infcx.resolve_vars_if_possible(hidden_type).replace_infer_with_error(interner);
-                *entry.get_mut() = StoredEarlyBinder::bind(hidden_type.store());
+                *entry.get_mut() = StoredEarlyBinder::bind(interner, hidden_type);
             }
         }
     }

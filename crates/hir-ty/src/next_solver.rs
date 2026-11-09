@@ -24,6 +24,7 @@ mod opaques;
 pub mod predicate;
 mod region;
 mod solver;
+pub mod storeable;
 mod structural_normalize;
 mod ty;
 pub mod util;

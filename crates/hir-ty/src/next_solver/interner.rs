@@ -239,6 +239,15 @@ macro_rules! impl_stored_interned_slice {
                 $stored_name::new(self)
             }
         }
+
+        impl hir_ty::next_solver::storeable::Storeable for $name<'_> {
+            type Stored = $stored_name;
+
+            #[inline]
+            fn store(self) -> $stored_name {
+                $stored_name::new(self)
+            }
+        }
     };
 }
 pub(crate) use impl_stored_interned_slice;
@@ -332,6 +341,15 @@ macro_rules! impl_stored_interned {
         impl $name<'_> {
             #[inline]
             pub fn store(self) -> $stored_name {
+                $stored_name::new(self)
+            }
+        }
+
+        impl hir_ty::next_solver::storeable::Storeable for $name<'_> {
+            type Stored = $stored_name;
+
+            #[inline]
+            fn store(self) -> $stored_name {
                 $stored_name::new(self)
             }
         }

@@ -417,7 +417,7 @@ pub(crate) fn create_anon_const<'a, 'db>(
                 AnonConstLoc {
                     owner,
                     expr: expr_id,
-                    ty: StoredEarlyBinder::bind(expected_ty.store()),
+                    ty: StoredEarlyBinder::bind(interner, expected_ty),
                     allow_using_generic_params: allow_anon_const_using_generic_params,
                 },
                 token,

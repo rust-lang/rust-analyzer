@@ -175,7 +175,7 @@ impl Drop for StoredGenericArg {
 
 impl StoredGenericArg {
     #[inline]
-    fn new(value: GenericArg<'_>) -> Self {
+    pub fn new(value: GenericArg<'_>) -> Self {
         let result = Self { ptr: GenericArgImpl { ptr: value.ptr.ptr, _marker: PhantomData } };
         // Increase refcount.
         std::mem::forget(result.clone());
