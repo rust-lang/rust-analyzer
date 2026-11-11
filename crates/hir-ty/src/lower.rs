@@ -2762,7 +2762,7 @@ impl GenericPredicates {
     #[inline]
     pub fn explicit_non_assoc_types_predicates(
         &self,
-    ) -> EarlyBinder<'_, impl Iterator<Item = Clause<'_>>> {
+    ) -> EarlyBinder<'_, impl Iterator<Item = Clause<'_>> + Clone> {
         self.predicates.get().map_bound(|it| {
             std::iter::chain(
                 it.as_slice()[self.order_2_parent_self()..self.order_3_parent_assoc_ty()]
@@ -2776,7 +2776,7 @@ impl GenericPredicates {
     #[inline]
     pub fn explicit_assoc_types_predicates(
         &self,
-    ) -> EarlyBinder<'_, impl Iterator<Item = Clause<'_>>> {
+    ) -> EarlyBinder<'_, impl Iterator<Item = Clause<'_>> + Clone> {
         self.predicates.get().map_bound(|it| {
             std::iter::chain(
                 it.as_slice()[self.order_3_parent_assoc_ty()..self.order_4_own()].iter().copied(),
