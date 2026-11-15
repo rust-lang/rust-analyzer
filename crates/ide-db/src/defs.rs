@@ -17,9 +17,9 @@ use hir::{
     Const, Crate, DefWithBody, DeriveHelper, DisplayTarget, DocLinkDef, EnumVariant,
     ExpressionStoreOwner, ExternAssocItem, ExternCrateDecl, Field, Function, GenericDef,
     GenericParam, GenericSubstitution, HasContainer, HasVisibility, HirDisplay, Impl,
-    InlineAsmOperand, ItemContainer, Label, Local, Macro, Module, ModuleDef, Name, PathResolution,
-    Semantics, Static, StaticLifetime, Struct, ToolModule, Trait, TupleField, TypeAlias, Variant,
-    Visibility,
+    InlineAsmOperand, ItemContainer, Label, Local, Macro, Module, ModuleDef, Name,
+    NonPathPrimitive, PathResolution, Semantics, Static, StaticLifetime, Struct, ToolModule, Trait,
+    TupleField, TypeAlias, Variant, Visibility,
 };
 use span::Edition;
 use stdx::{format_to, impl_from};
@@ -56,6 +56,7 @@ pub enum Definition<'db> {
     ExternCrateDecl(ExternCrateDecl),
     InlineAsmRegOrRegClass(()),
     InlineAsmOperand(InlineAsmOperand),
+    NonPathPrimitive(NonPathPrimitive),
 }
 
 impl<'db> Definition<'db> {
@@ -98,6 +99,7 @@ impl<'db> Definition<'db> {
             Definition::BuiltinAttr(_)
             | Definition::BuiltinType(_)
             | Definition::BuiltinLifetime(_)
+            | Definition::NonPathPrimitive(_)
             | Definition::TupleField(_)
             | Definition::InlineAsmRegOrRegClass(_) => return None,
         };
@@ -135,6 +137,7 @@ impl<'db> Definition<'db> {
             Definition::BuiltinAttr(_)
             | Definition::BuiltinType(_)
             | Definition::BuiltinLifetime(_)
+            | Definition::NonPathPrimitive(_)
             | Definition::TupleField(_)
             | Definition::ToolModule(_)
             | Definition::InlineAsmRegOrRegClass(_) => None,
@@ -155,7 +158,9 @@ impl<'db> Definition<'db> {
             Definition::EnumVariant(it) => it.visibility(db),
             Definition::ExternCrateDecl(it) => it.visibility(db),
             Definition::Macro(it) => it.visibility(db),
-            Definition::BuiltinType(_) | Definition::TupleField(_) => Visibility::Public,
+            Definition::BuiltinType(_)
+            | Definition::NonPathPrimitive(_)
+            | Definition::TupleField(_) => Visibility::Public,
             Definition::BuiltinAttr(_)
             | Definition::BuiltinLifetime(_)
             | Definition::ToolModule(_)
@@ -192,6 +197,7 @@ impl<'db> Definition<'db> {
             Definition::GenericParam(it) => it.name(db),
             Definition::Label(it) => it.name(db),
             Definition::BuiltinLifetime(it) => it.name(),
+            Definition::NonPathPrimitive(prim) => Name::new_root(&prim.to_string()),
             Definition::BuiltinAttr(_) => return None, // FIXME
             Definition::ToolModule(_) => return None,  // FIXME
             Definition::DeriveHelper(it) => it.name(db),
@@ -243,6 +249,14 @@ impl<'db> Definition<'db> {
                     );
                     docs.prepend_str(&header_docs);
                     Some(Cow::Owned(docs))
+                })
+            }
+            Definition::NonPathPrimitive(prim) => {
+                famous_defs.and_then(|fd| {
+                    // std exposes prim_{} modules with docstrings on the root to document the builtins
+                    let primitive_mod = format!("prim_{}", prim.to_string());
+                    let doc_owner = find_std_module(fd, &primitive_mod, display_target.edition)?;
+                    doc_owner.docs_with_rangemap(db)
                 })
             }
             Definition::BuiltinType(it) => {
@@ -327,6 +341,7 @@ impl<'db> Definition<'db> {
             Definition::BuiltinLifetime(it) => {
                 it.name().display(db, display_target.edition).to_string()
             }
+            Definition::NonPathPrimitive(it) => it.to_string(),
             Definition::Local(it) => {
                 let ty = it.ty(db);
                 let ty_display = ty.display_truncated(db, None, display_target);
@@ -995,6 +1010,7 @@ impl<'db> From<DocLinkDef> for Definition<'db> {
             DocLinkDef::ModuleDef(it) => it.into(),
             DocLinkDef::Field(it) => it.into(),
             DocLinkDef::SelfType(it) => it.into(),
+            DocLinkDef::NonPathPrimitive(it) => Definition::NonPathPrimitive(it),
         }
     }
 }

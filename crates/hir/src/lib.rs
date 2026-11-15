@@ -4676,9 +4676,43 @@ impl<'db> Type<'db> {
             .unwrap_or_else(|| Type { owner: TypeOwnerId::None, ty: EarlyBinder::bind(ty) })
     }
 
+    pub fn never(db: &'db dyn HirDatabase, krate: Crate) -> Self {
+        let interner = DbInterner::new_no_crate(db);
+        Type::no_params(krate.base(), Ty::new(interner, TyKind::Never))
+    }
+
     pub fn new_slice(db: &'db dyn HirDatabase, ty: Self) -> Self {
         let interner = DbInterner::new_no_crate(db);
         Type { owner: ty.owner, ty: ty.ty.map_bound(|ty| Ty::new_slice(interner, ty)) }
+    }
+
+    pub fn new_array_unknown_size(db: &'db dyn HirDatabase, ty: Self) -> Self {
+        let interner = DbInterner::new_no_crate(db);
+        let const_ = hir_ide::next_solver::Const::error(interner);
+        Type {
+            owner: ty.owner,
+            ty: ty.ty.map_bound(|ty| Ty::new_array_with_const_len(interner, ty, const_)),
+        }
+    }
+
+    pub fn new_ptr(
+        db: &'db dyn HirDatabase,
+        ty: Self,
+        mutbl: hir_ide::next_solver::Mutability,
+    ) -> Self {
+        let interner = DbInterner::new_no_crate(db);
+        Type { owner: ty.owner, ty: ty.ty.map_bound(|ty| Ty::new_ptr(interner, ty, mutbl)) }
+    }
+
+    pub fn new_ref(
+        db: &'db dyn HirDatabase,
+        ty: Self,
+        region: Option<hir_ide::next_solver::Region<'db>>,
+        mutbl: hir_ide::next_solver::Mutability,
+    ) -> Self {
+        let interner = DbInterner::new_no_crate(db);
+        let region = region.unwrap_or_else(|| hir_ide::next_solver::Region::error(interner));
+        Type { owner: ty.owner, ty: ty.ty.map_bound(|ty| Ty::new_ref(interner, region, ty, mutbl)) }
     }
 
     pub fn new_tuple(
@@ -5298,7 +5332,9 @@ impl<'db> Type<'db> {
     ) -> Option<T> {
         let mut slot = None;
         self.iterate_assoc_items_dyn(db, &mut |assoc_item_id| {
-            slot = callback(assoc_item_id.into());
+            if slot.is_none() {
+                slot = callback(assoc_item_id.into());
+            }
             slot.is_some()
         });
         slot
@@ -6546,6 +6582,112 @@ pub enum DocLinkDef {
     ModuleDef(ModuleDef),
     Field(Field),
     SelfType(Trait),
+    NonPathPrimitive(NonPathPrimitive),
+}
+
+#[derive(Debug, PartialEq, Eq, Copy, Clone, Hash)]
+pub enum NonPathPrimitive {
+    // See rustc#80181 for why these don't have symbols associated.
+    // TODO: `fn` is not added since currently there are no associated methods in `fn`
+    Slice,
+    Array,
+    Tuple,
+    Unit,
+    Pointer,
+    Reference,
+    Never,
+}
+
+impl NonPathPrimitive {
+    pub fn from_type(ty: Type<'_>) -> Option<Self> {
+        if ty.is_slice() {
+            Some(Self::Slice)
+        } else if ty.is_array() {
+            Some(Self::Array)
+        } else if ty.is_tuple() {
+            Some(Self::Tuple)
+        } else if ty.is_unit() {
+            Some(Self::Unit)
+        } else if ty.is_raw_ptr() {
+            Some(Self::Pointer)
+        } else if ty.is_reference() {
+            Some(Self::Reference)
+        } else if ty.is_never() {
+            Some(Self::Never)
+        } else {
+            None
+        }
+    }
+
+    fn from_modpath(modpath: &ModPath) -> Option<Self> {
+        let segments = modpath.segments();
+        if modpath.kind == PathKind::Plain && segments.len() == 1 {
+            let res = match segments.first().unwrap().as_str() {
+                "slice" => NonPathPrimitive::Slice,
+                "array" => NonPathPrimitive::Array,
+                "tuple" => NonPathPrimitive::Tuple,
+                "unit" => NonPathPrimitive::Unit,
+                "pointer" => NonPathPrimitive::Pointer,
+                "reference" => NonPathPrimitive::Reference,
+                "never" => NonPathPrimitive::Never,
+                _ => return None,
+            };
+            Some(res)
+        } else {
+            None
+        }
+    }
+
+    fn into_types<'db>(&self, db: &'db dyn HirDatabase, krate: Crate) -> ArrayVec<Type<'db>, 3> {
+        use hir_ide::next_solver::Mutability;
+
+        let singles = |x| std::iter::once(x).collect();
+        match self {
+            NonPathPrimitive::Slice => singles(Type::new_slice(db, Type::unknown(db, Some(krate)))),
+            NonPathPrimitive::Array => {
+                singles(Type::new_array_unknown_size(db, Type::unknown(db, Some(krate))))
+            }
+            NonPathPrimitive::Tuple => {
+                let repeat_n_unknown_types =
+                    |n| std::iter::repeat(Type::unknown(db, Some(krate))).take(n);
+                [
+                    Type::new_tuple(db, repeat_n_unknown_types(1)),
+                    Type::new_tuple(db, repeat_n_unknown_types(2)),
+                    Type::new_tuple(db, repeat_n_unknown_types(3)),
+                ]
+                .into()
+            }
+            NonPathPrimitive::Unit => singles(Type::new_unit(db)),
+            NonPathPrimitive::Pointer => [
+                Type::new_ptr(db, Type::unknown(db, Some(krate)), Mutability::Not),
+                Type::new_ptr(db, Type::unknown(db, Some(krate)), Mutability::Mut),
+            ]
+            .into_iter()
+            .collect(),
+            NonPathPrimitive::Reference => [
+                Type::new_ref(db, Type::unknown(db, Some(krate)), None, Mutability::Not),
+                Type::new_ref(db, Type::unknown(db, Some(krate)), None, Mutability::Mut),
+            ]
+            .into_iter()
+            .collect(),
+            NonPathPrimitive::Never => singles(Type::never(db, krate)),
+        }
+    }
+}
+
+impl std::fmt::Display for NonPathPrimitive {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let prim_text = match self {
+            NonPathPrimitive::Slice => "slice",
+            NonPathPrimitive::Array => "array",
+            NonPathPrimitive::Tuple => "tuple",
+            NonPathPrimitive::Unit => "unit",
+            NonPathPrimitive::Pointer => "pointer",
+            NonPathPrimitive::Reference => "reference",
+            NonPathPrimitive::Never => "never",
+        };
+        f.write_str(prim_text)
+    }
 }
 
 pub trait MethodCandidateCallback {

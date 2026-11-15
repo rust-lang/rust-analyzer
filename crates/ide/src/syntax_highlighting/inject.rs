@@ -226,7 +226,7 @@ fn module_def_to_hl_tag(db: &dyn HirDatabase, def: Definition<'_>) -> HlTag {
         Definition::Trait(_) => SymbolKind::Trait,
         Definition::TypeAlias(_) => SymbolKind::TypeAlias,
         Definition::BuiltinLifetime(_) => SymbolKind::LifetimeParam,
-        Definition::BuiltinType(_) => return HlTag::BuiltinType,
+        Definition::BuiltinType(_) | Definition::NonPathPrimitive(_) => return HlTag::BuiltinType,
         Definition::Macro(_) => SymbolKind::Macro,
         Definition::Field(_) | Definition::TupleField(_) => SymbolKind::Field,
         Definition::SelfType(_) => SymbolKind::Impl,

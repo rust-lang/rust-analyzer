@@ -13,7 +13,8 @@ use stdx::format_to;
 use url::Url;
 
 use hir::{
-    Adt, AsAssocItem, AssocItem, AssocItemContainer, AttrsWithOwner, HasAttrs, db::HirDatabase,
+    Adt, AsAssocItem, AssocItem, AssocItemContainer, AttrsWithOwner, HasAttrs, NonPathPrimitive,
+    db::HirDatabase,
 };
 use ide_db::{
     RootDatabase,
@@ -231,6 +232,7 @@ pub(crate) fn resolve_doc_path_for_def<'db>(
         Definition::BuiltinAttr(_)
         | Definition::BuiltinType(_)
         | Definition::BuiltinLifetime(_)
+        | Definition::NonPathPrimitive(_)
         | Definition::ToolModule(_)
         | Definition::TupleField(_)
         | Definition::Local(_)
@@ -439,8 +441,10 @@ fn rewrite_intra_doc_link(
     let resolved = resolve_doc_path_for_def(db, def, link, ns, is_inner_doc)?;
     let mut url = get_doc_base_urls(db, resolved, None, None).0?;
 
-    let (_, file, frag) = filename_and_frag_for_def(db, resolved)?;
-    if let Some(path) = mod_path_of_def(db, resolved) {
+    let (file_def, file, frag) = filename_and_frag_for_def(db, resolved)?;
+    if !matches!(file_def, Definition::NonPathPrimitive(_))
+        && let Some(path) = mod_path_of_def(db, resolved)
+    {
         url = url.join(&path).ok()?;
     }
 
@@ -570,7 +574,7 @@ fn get_doc_base_urls(
 
     // special case base url of `BuiltinType` to core
     // https://github.com/rust-lang/rust-analyzer/issues/12250
-    if let Definition::BuiltinType(..) = def {
+    if let Definition::BuiltinType(..) | Definition::NonPathPrimitive(..) = def {
         let web_link = Url::parse(&format!("https://doc.rust-lang.org/{channel}/core/")).ok();
         let system_link = system_doc.and_then(|it| it.join("core/").ok());
         return (web_link, system_link);
@@ -651,7 +655,13 @@ fn filename_and_frag_for_def<'db>(
     if let Some(assoc_item) = def.as_assoc_item(db) {
         let def = match assoc_item.container(db) {
             AssocItemContainer::Trait(t) => t.into(),
-            AssocItemContainer::Impl(i) => i.self_ty(db).as_adt()?.into(),
+            AssocItemContainer::Impl(i) => {
+                let adt = i.self_ty(db).as_adt().map(Definition::from);
+                let builtin = || i.self_ty(db).as_builtin().map(Definition::from);
+                let non_path_primitive =
+                    || NonPathPrimitive::from_type(i.self_ty(db)).map(Definition::NonPathPrimitive);
+                adt.or_else(builtin).or_else(non_path_primitive)?
+            }
         };
         let (_, file, _) = filename_and_frag_for_def(db, def)?;
         let frag = get_assoc_item_fragment(db, assoc_item)?;
@@ -686,6 +696,9 @@ fn filename_and_frag_for_def<'db>(
         }
         Definition::BuiltinType(t) => {
             format!("primitive.{}.html", t.name().as_str())
+        }
+        Definition::NonPathPrimitive(p) => {
+            format!("primitive.{}.html", p.to_string())
         }
         Definition::Function(f) => {
             format!("fn.{}.html", f.name(db).as_str())

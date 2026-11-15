@@ -228,6 +228,7 @@ impl<'db> Definition<'db> {
             Definition::BuiltinType(_)
             | Definition::BuiltinLifetime(_)
             | Definition::BuiltinAttr(_)
+            | Definition::NonPathPrimitive(_)
             | Definition::SelfType(_)
             | Definition::ToolModule(_)
             | Definition::TupleField(_)

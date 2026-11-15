@@ -321,6 +321,7 @@ impl TryToNav for Definition<'_> {
             Definition::InlineAsmOperand(it) => it.try_to_nav(sema),
             Definition::BuiltinType(it) => it.try_to_nav(sema),
             Definition::BuiltinLifetime(_)
+            | Definition::NonPathPrimitive(_)
             | Definition::TupleField(_)
             | Definition::ToolModule(_)
             | Definition::InlineAsmRegOrRegClass(_)

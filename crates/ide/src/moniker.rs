@@ -219,6 +219,7 @@ pub(crate) fn def_to_kind(db: &RootDatabase, def: Definition<'_>) -> SymbolInfor
             }
         }
         Definition::BuiltinType(..) => Type,
+        Definition::NonPathPrimitive(_) => Type,
         Definition::BuiltinLifetime(_) => TypeParameter,
         Definition::SelfType(..) => TypeAlias,
         Definition::GenericParam(..) => TypeParameter,

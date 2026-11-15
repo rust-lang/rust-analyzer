@@ -577,7 +577,9 @@ pub(super) fn highlight_def(
 
             (h, Some(type_.attrs(sema.db)))
         }
-        Definition::BuiltinType(_) => (Highlight::new(HlTag::BuiltinType), None),
+        Definition::BuiltinType(_) | Definition::NonPathPrimitive(_) => {
+            (Highlight::new(HlTag::BuiltinType), None)
+        }
         Definition::BuiltinLifetime(_) => {
             (Highlight::new(HlTag::Symbol(SymbolKind::LifetimeParam)), None)
         }

@@ -1,5 +1,6 @@
 //! Attributes & documentation for hir types.
 
+use arrayvec::ArrayVec;
 use cfg::CfgExpr;
 use either::Either;
 use hir_def::{
@@ -25,9 +26,10 @@ use intern::Symbol;
 use stdx::never;
 
 use crate::{
-    Adt, AsAssocItem, AssocItem, BuiltinType, Const, ConstParam, DocLinkDef, Enum, EnumVariant,
-    ExternCrateDecl, Field, Function, GenericParam, Impl, LangItem, LifetimeParam, Macro, Module,
-    ModuleDef, Static, Struct, Trait, Type, TypeAlias, TypeParam, Union, Variant,
+    Adt, AsAssocItem, AssocItem, BuiltinType, Const, ConstParam, Crate, DocLinkDef, Enum,
+    EnumVariant, ExternCrateDecl, Field, Function, GenericParam, Impl, LangItem, LifetimeParam,
+    Macro, Module, ModuleDef, NonPathPrimitive, Static, Struct, Trait, Type, TypeAlias, TypeParam,
+    Union, Variant,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -352,6 +354,10 @@ fn resolve_doc_path_on_(
 
     let resolved = resolver.resolve_module_path_in_items(db, &modpath);
     if resolved.is_none() {
+        if let Some(prim) = NonPathPrimitive::from_modpath(&modpath) {
+            return Some(DocLinkDef::NonPathPrimitive(prim));
+        }
+
         let last_name = modpath.pop_segment()?;
         resolve_assoc_or_field(db, resolver, modpath, last_name, ns)
     } else {
@@ -376,8 +382,10 @@ fn resolve_assoc_or_field(
     name: Name,
     ns: Option<Namespace>,
 ) -> Option<DocLinkDef> {
+    let non_path_primitive_tys =
+        resolve_as_non_path_primitive_types(db, path.clone(), resolver.krate().into());
     let path = Path::from_known_path_with_no_generic(path);
-    let base_def = resolver.resolve_path_in_type_ns_fully(db, &path)?;
+    let base_def = resolver.resolve_path_in_type_ns_fully(db, &path);
 
     let handle_trait = |id: TraitId| {
         // Doc paths in this context may only resolve to an item of this trait
@@ -392,9 +400,10 @@ fn resolve_assoc_or_field(
             DocLinkDef::ModuleDef(def)
         })
     };
+
     let ty = match base_def {
-        TypeNs::SelfType(id) => Impl::from(id).self_ty(db),
-        TypeNs::GenericParam(param) => {
+        Some(TypeNs::SelfType(id)) => Some(Impl::from(id).self_ty(db)),
+        Some(TypeNs::GenericParam(param)) => {
             let generic_params = GenericParams::of(db, param.parent());
             if generic_params[param.local_id()].is_trait_self() {
                 // `Self::assoc` in traits should refer to the trait itself.
@@ -421,50 +430,77 @@ fn resolve_assoc_or_field(
             // resolve `name` to trait items.
             return None;
         }
-        TypeNs::AdtId(id) | TypeNs::AdtSelfType(id) => Adt::from(id).ty(db),
-        TypeNs::EnumVariantId(id) => {
+        Some(TypeNs::AdtId(id)) | Some(TypeNs::AdtSelfType(id)) => Some(Adt::from(id).ty(db)),
+        Some(TypeNs::EnumVariantId(id)) => {
             // Enum variants don't have path candidates.
             let variant = EnumVariant::from(id);
-            return resolve_field(db, variant.into(), name, ns);
+            return resolve_field(db, variant.into(), &name, ns);
         }
-        TypeNs::TypeAliasId(id) => {
+        Some(TypeNs::TypeAliasId(id)) => {
             let alias = TypeAlias::from(id);
             if alias.as_assoc_item(db).is_some() {
                 // We don't normalize associated type aliases, so we have nothing to
                 // resolve `name` to.
                 return None;
             }
-            alias.ty(db)
+            Some(alias.ty(db))
         }
-        TypeNs::BuiltinType(id) => BuiltinType::from(id).ty(db, resolver.krate().into()),
-        TypeNs::TraitId(id) => return handle_trait(id),
-        TypeNs::ModuleId(_) => {
+        Some(TypeNs::BuiltinType(id)) => {
+            Some(BuiltinType::from(id).ty(db, resolver.krate().into()))
+        }
+        Some(TypeNs::TraitId(id)) => return handle_trait(id),
+        Some(TypeNs::ModuleId(_)) => {
             return None;
         }
+        None => None,
     };
 
-    // Resolve inherent items first, then trait items, then fields.
-    if let Some(assoc_item_def) = resolve_assoc_item(db, &ty, &name, ns) {
-        return Some(assoc_item_def);
-    }
+    let tys = non_path_primitive_tys.into_iter().chain(ty);
 
-    if let Some(impl_trait_item_def) = resolve_impl_trait_item(db, resolver, &ty, &name, ns) {
-        return Some(impl_trait_item_def);
-    }
-
-    let variant_def = match ty.as_adt()? {
-        Adt::Struct(it) => it.into(),
-        Adt::Union(it) => it.into(),
-        Adt::Enum(enum_) => {
-            // Can happen on `Self::Variant` (otherwise would be fully resolved by the resolver).
-            return enum_
-                .id
-                .enum_variants(db)
-                .variant(&name)
-                .map(|variant| DocLinkDef::ModuleDef(ModuleDef::EnumVariant(variant.into())));
+    for ty in tys {
+        // Resolve inherent items first, then trait items, then fields.
+        if let Some(assoc_item_def) = resolve_assoc_item(db, &ty, &name, ns) {
+            return Some(assoc_item_def);
         }
-    };
-    resolve_field(db, variant_def, name, ns)
+
+        if let Some(impl_trait_item_def) = resolve_impl_trait_item(db, &resolver, &ty, &name, ns) {
+            return Some(impl_trait_item_def);
+        }
+
+        let variant_def =
+            match ty.as_adt() {
+                Some(Adt::Struct(it)) => it.into(),
+                Some(Adt::Union(it)) => it.into(),
+                Some(Adt::Enum(enum_)) => {
+                    // Can happen on `Self::Variant` (otherwise would be fully resolved by the resolver).
+                    return enum_.id.enum_variants(db).variant(&name).map(|variant| {
+                        DocLinkDef::ModuleDef(ModuleDef::EnumVariant(variant.into()))
+                    });
+                }
+                None => continue,
+            };
+        if let Some(doc) = resolve_field(db, variant_def, &name, ns) {
+            return Some(doc);
+        }
+    }
+    None
+}
+
+fn resolve_as_non_path_primitive_types(
+    db: &dyn HirDatabase,
+    path: ModPath,
+    krate: Crate,
+) -> ArrayVec<Type<'_>, 3> {
+    let segments = path.segments();
+    if path.kind != PathKind::Plain || segments.len() > 1 || segments.first().is_none() {
+        return ArrayVec::new();
+    }
+
+    let parent_only_path =
+        ModPath::from_segments(PathKind::Plain, [segments.first().cloned().unwrap()]);
+    NonPathPrimitive::from_modpath(&parent_only_path)
+        .map(|p| p.into_types(db, krate))
+        .unwrap_or_default()
 }
 
 fn resolve_assoc_item<'db>(
@@ -483,7 +519,7 @@ fn resolve_assoc_item<'db>(
 
 fn resolve_impl_trait_item<'db>(
     db: &'db dyn HirDatabase,
-    resolver: Resolver<'_>,
+    resolver: &Resolver<'_>,
     ty: &Type<'db>,
     name: &Name,
     ns: Option<Namespace>,
@@ -526,13 +562,13 @@ fn resolve_impl_trait_item<'db>(
 fn resolve_field(
     db: &dyn HirDatabase,
     def: Variant,
-    name: Name,
+    name: &Name,
     ns: Option<Namespace>,
 ) -> Option<DocLinkDef> {
     if let Some(Namespace::Types | Namespace::Macros) = ns {
         return None;
     }
-    def.fields(db).into_iter().find(|f| f.name(db) == name).map(DocLinkDef::Field)
+    def.fields(db).into_iter().find(|f| f.name(db) == *name).map(DocLinkDef::Field)
 }
 
 fn as_module_def_if_namespace_matches(
