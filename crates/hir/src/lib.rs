@@ -1487,6 +1487,48 @@ impl DefWithBody {
             infer.binding_types().map(move |(_, ty)| Type::new(def_id, ty))
         })
     }
+
+    /// Returns the calls this body makes, each with the range of its callee's name.
+    pub fn outgoing_calls<'db>(
+        self,
+        db: &'db dyn HirDatabase,
+    ) -> Vec<(Callable<'db>, InFile<TextRange>)> {
+        let Some(def_id) = self.id() else {
+            return Vec::new();
+        };
+        let (body, source_map) = Body::with_source_map(db, def_id);
+        let infer = InferenceResult::of(db, def_id);
+        let generic_def = def_id.generic_def(db);
+        let env = param_env_from_has_crate(db, generic_def);
+        body.exprs()
+            .filter_map(|(id, expr)| {
+                let src = source_map.expr_syntax(id).ok()?;
+                // Constructs like `for`, `?` and `format_args!` desugar to calls during lowering, and
+                // those call sites are not callable expressions even if they had a source map. Skip them.
+                if !ast::CallableExpr::can_cast(src.value.kind()) {
+                    return None;
+                }
+                match expr {
+                    Expr::Call { callee, .. } => {
+                        let ty = Type::new(generic_def, infer.expr_ty(*callee));
+                        let range = source_map.expr_syntax(*callee).ok()?.map(|it| it.text_range());
+                        Some((ty.as_callable(db)?, range))
+                    }
+                    Expr::MethodCall { .. } => {
+                        let owner = TypeOwnerId::GenericDefId(generic_def);
+                        let (func, substs) = infer.method_resolution(id)?;
+                        let callable =
+                            Callable::new_bound_impl_method(db, env, owner, func, substs)?;
+                        let root = src.file_id.parse_or_expand(db);
+                        let node = src.value.syntax_node_ptr().to_node(&root);
+                        let name = ast::MethodCallExpr::cast(node)?.name_ref()?;
+                        Some((callable, src.with_value(name.syntax().text_range())))
+                    }
+                    _ => None,
+                }
+            })
+            .collect()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -5878,6 +5920,43 @@ pub enum CallableKind<'db> {
 }
 
 impl<'db> Callable<'db> {
+    /// Callable for a bound method call: `recv.method(...)`.
+    pub(crate) fn new_bound_method(
+        db: &'db dyn HirDatabase,
+        owner: TypeOwnerId,
+        func: FunctionId,
+        substs: GenericArgs<'db>,
+    ) -> Option<Self> {
+        let interner = DbInterner::new_no_crate(db);
+        let ty = db.value_ty(func.into())?.instantiate(interner, substs).skip_norm_wip();
+        let mut callable = Type { owner, ty: EarlyBinder::bind(ty) }.as_callable(db)?;
+        callable.is_bound_method = true;
+        Some(callable)
+    }
+
+    /// Like `new_bound_method`, but resolves trait methods to their impls.
+    pub(crate) fn new_bound_impl_method(
+        db: &'db dyn HirDatabase,
+        env: ParamEnvAndCrate<'db>,
+        owner: TypeOwnerId,
+        func: FunctionId,
+        substs: GenericArgs<'db>,
+    ) -> Option<Self> {
+        match db.lookup_impl_method(env, func, substs) {
+            (Either::Left(impl_func), impl_substs) => {
+                Self::new_bound_method(db, owner, impl_func, impl_substs)
+            }
+            (Either::Right((impl_, method)), _) => {
+                // The callee is a derived method with no `FunctionId`, so we cannot look up its
+                // signature in the database. Look up the trait method's signature instead, and
+                // instantiate it with call-site arguments so `Self` is the receiver's concrete type.
+                let mut callable = Self::new_bound_method(db, owner, func, substs)?;
+                callable.callee = Callee::BuiltinDeriveImplMethod { method, impl_ };
+                Some(callable)
+            }
+        }
+    }
+
     fn erased_sig(&self, db: &'db dyn HirDatabase) -> FnSig<'db> {
         DbInterner::new_no_crate(db).instantiate_bound_regions_with_erased(self.sig)
     }
