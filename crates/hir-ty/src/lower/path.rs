@@ -34,8 +34,9 @@ use crate::{
         LifetimeElisionKind, PathDiagnosticCallbackData, const_param_ty,
     },
     next_solver::{
-        AliasTermKind, Binder, Clause, Const, DbInterner, EarlyBinder, ErrorGuaranteed, GenericArg,
-        GenericArgs, Predicate, ProjectionPredicate, Region, TraitRef, Ty,
+        AliasTermKind, AssocTypeRef, Binder, Clause, Const, DbInterner, EarlyBinder,
+        ErrorGuaranteed, GenericArg, GenericArgs, Predicate, ProjectionPredicate, Region, TraitRef,
+        Ty,
     },
 };
 
@@ -505,9 +506,8 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
                     });
                     return self.ctx.types.types.error;
                 };
-                assoc_type
-                    .get_with(|(assoc_type, trait_args)| (*assoc_type, trait_args.as_ref()))
-                    .skip_binder()
+                let AssocTypeRef { assoc_type, args } = assoc_type.get().skip_binder();
+                (assoc_type, args)
             }
             Some(TypeNs::SelfType(impl_)) => {
                 let Some(impl_trait) = db.impl_trait(impl_) else {
@@ -528,9 +528,7 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
                     });
                     return self.ctx.types.types.error;
                 };
-                let (assoc_type, trait_args) = assoc_type
-                    .get_with(|(assoc_type, trait_args)| (*assoc_type, trait_args.as_ref()))
-                    .skip_binder();
+                let AssocTypeRef { assoc_type, args: trait_args } = assoc_type.get().skip_binder();
                 (
                     assoc_type,
                     EarlyBinder::bind(trait_args)

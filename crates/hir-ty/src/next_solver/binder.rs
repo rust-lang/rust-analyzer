@@ -1,11 +1,11 @@
-use hir_def::TraitId;
+use hir_def::{TraitId, TypeAliasId};
 use macros::{TypeFoldable, TypeVisitable};
 use salsa::SalsaValue;
 
 use crate::next_solver::{
-    Binder, Clauses, Const, DbInterner, EarlyBinder, FnSig, FnSigKind, GenericArg, PolyFnSig,
-    StoredBoundVarKinds, StoredClauses, StoredConst, StoredGenericArg, StoredGenericArgs, StoredTy,
-    StoredTys, TraitRef, Ty,
+    Binder, Clauses, Const, DbInterner, EarlyBinder, FnSig, FnSigKind, GenericArg, GenericArgs,
+    PolyFnSig, StoredBoundVarKinds, StoredClauses, StoredConst, StoredGenericArg,
+    StoredGenericArgs, StoredTy, StoredTys, TraitRef, Ty,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, SalsaValue)]
@@ -75,6 +75,13 @@ impl StoredEarlyBinder<StoredTraitRef> {
     }
 }
 
+impl StoredEarlyBinder<StoredAssocTypeRef> {
+    #[inline]
+    pub fn get<'db>(&'db self) -> EarlyBinder<'db, AssocTypeRef<'db>> {
+        self.get_with(|it| it.get())
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash, SalsaValue)]
 pub struct StoredPolyFnSig {
     bound_vars: StoredBoundVarKinds,
@@ -136,5 +143,33 @@ impl StoredTraitRef {
     #[inline]
     pub fn get<'db>(&'db self, interner: DbInterner<'db>) -> TraitRef<'db> {
         TraitRef::new_from_args(interner, self.def_id.into(), self.args.as_ref())
+    }
+}
+
+/// Like [`TraitRef`], but for assoc types
+#[derive(Debug, Clone, PartialEq, Eq, Hash, TypeVisitable, TypeFoldable)]
+pub struct AssocTypeRef<'db> {
+    #[type_visitable(ignore)]
+    pub assoc_type: TypeAliasId,
+    pub args: GenericArgs<'db>,
+}
+
+/// Like [`StoredTraitRef`], but for assoc types
+#[derive(Debug, Clone, PartialEq, Eq, Hash, TypeVisitable, TypeFoldable, SalsaValue)]
+pub struct StoredAssocTypeRef {
+    #[type_visitable(ignore)]
+    pub assoc_type: TypeAliasId,
+    pub args: StoredGenericArgs,
+}
+
+impl StoredAssocTypeRef {
+    #[inline]
+    pub fn new<'db>(assoc_type: TypeAliasId, args: GenericArgs<'db>) -> Self {
+        Self { assoc_type, args: args.store() }
+    }
+
+    #[inline]
+    pub fn get<'db>(&'db self) -> AssocTypeRef<'db> {
+        AssocTypeRef { assoc_type: self.assoc_type, args: self.args.as_ref() }
     }
 }

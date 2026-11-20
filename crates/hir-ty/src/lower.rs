@@ -69,14 +69,14 @@ use crate::{
     generics::{Generics, SingleGenerics, generics},
     infer::unify::InferenceTable,
     next_solver::{
-        AliasTy, Binder, BoundConst, BoundExistentialPredicates, BoundTy, BoundVarKinds,
-        BoundVariableKind, Clause, ClauseKind, Clauses, Const, ConstKind, DbInterner, DefaultAny,
-        EarlyBinder, EarlyParamRegion, ErrorGuaranteed, FnSigKind, FxIndexMap, GenericArg,
-        GenericArgKind, GenericArgs, ParamConst, ParamEnv, PatList, Pattern, PolyFnSig, Predicate,
-        Region, RegionKind, StoredClauses, StoredConst, StoredEarlyBinder, StoredGenericArg,
-        StoredGenericArgs, StoredPolyFnSig, StoredTraitRef, StoredTy, TraitPredicate, TraitRef, Ty,
-        Tys, UnevaluatedConstKind, Unnormalized, abi::Safety, default_types, mk_param,
-        util::BottomUpFolder,
+        AliasTy, AssocTypeRef, Binder, BoundConst, BoundExistentialPredicates, BoundTy,
+        BoundVarKinds, BoundVariableKind, Clause, ClauseKind, Clauses, Const, ConstKind,
+        DbInterner, DefaultAny, EarlyBinder, EarlyParamRegion, ErrorGuaranteed, FnSigKind,
+        FxIndexMap, GenericArg, GenericArgKind, GenericArgs, ParamConst, ParamEnv, PatList,
+        Pattern, PolyFnSig, Predicate, Region, RegionKind, StoredAssocTypeRef, StoredClauses,
+        StoredConst, StoredEarlyBinder, StoredGenericArg, StoredPolyFnSig, StoredTraitRef,
+        StoredTy, TraitPredicate, TraitRef, Ty, Tys, UnevaluatedConstKind, Unnormalized,
+        abi::Safety, default_types, mk_param, util::BottomUpFolder,
     },
 };
 
@@ -2087,12 +2087,12 @@ impl SupertraitsInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum AssocTypeShorthandResolution {
-    Resolved(StoredEarlyBinder<(TypeAliasId, StoredGenericArgs)>),
+    Resolved(StoredEarlyBinder<StoredAssocTypeRef>),
     Ambiguous {
         /// If one resolution belongs to a sub-trait and one to a supertrait, this contains
         /// the sub-trait's resolution. This can be `None` if there is no trait inheritance
         /// relationship between the resolutions.
-        sub_trait_resolution: Option<StoredEarlyBinder<(TypeAliasId, StoredGenericArgs)>>,
+        sub_trait_resolution: Option<StoredEarlyBinder<StoredAssocTypeRef>>,
     },
     NotFound,
     Cycle,
@@ -2146,7 +2146,8 @@ fn resolve_type_param_assoc_type_shorthand(
             containing_trait.trait_items(db).associated_type_by_name(&assoc_name)
         {
             let args = GenericArgs::identity_for_item(interner, containing_trait.into());
-            this_trait_resolution = Some(StoredEarlyBinder::bind((assoc_type, args.store())));
+            this_trait_resolution =
+                Some(StoredEarlyBinder::bind(StoredAssocTypeRef::new(assoc_type, args)));
         }
     }
 
@@ -2204,13 +2205,11 @@ fn resolve_type_param_assoc_type_shorthand(
                 }
                 AssocTypeShorthandResolution::Cycle => return AssocTypeShorthandResolution::Cycle,
             };
-            let (assoc_type, args) = assoc_type_and_args
-                .get_with(|(assoc_type, args)| (*assoc_type, args.as_ref()))
-                .skip_binder();
+            let AssocTypeRef { assoc_type, args } = assoc_type_and_args.get().skip_binder();
             let args = EarlyBinder::bind(args)
                 .instantiate(interner, bounded_trait_ref.args)
                 .skip_norm_wip();
-            let current_result = StoredEarlyBinder::bind((assoc_type, args.store()));
+            let current_result = StoredEarlyBinder::bind(StoredAssocTypeRef::new(assoc_type, args));
             if let Some(this_trait_resolution) = &this_trait_resolution {
                 if *this_trait_resolution == current_result {
                     continue;
@@ -3202,9 +3201,7 @@ pub(crate) fn associated_type_by_name_including_super_traits_allow_ambiguity<'db
     else {
         return None;
     };
-    let (assoc_type, trait_args) = assoc_type
-        .get_with(|(assoc_type, trait_args)| (*assoc_type, trait_args.as_ref()))
-        .skip_binder();
+    let AssocTypeRef { assoc_type, args: trait_args } = assoc_type.get().skip_binder();
     let interner = DbInterner::new_no_crate(db);
     Some((
         assoc_type,
