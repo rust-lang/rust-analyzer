@@ -1738,7 +1738,7 @@ impl<'db> SemanticsImpl<'db> {
         analyzer.expr_adjustments(expr).map(|it| {
             it.iter()
                 .map(|adjust| {
-                    let target = analyzer.ty(adjust.target.as_ref());
+                    let target = analyzer.ty(self.db, adjust.target.as_ref());
                     let kind = match adjust.kind {
                         hir_ide::Adjust::NeverToAny => Adjust::NeverToAny,
                         hir_ide::Adjust::Deref(Some(hir_ide::OverloadedDeref(m))) => {
