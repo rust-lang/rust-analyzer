@@ -1,29 +1,188 @@
-use rustc_next_trait_solver::placeholder::BoundVarReplacer;
+use rustc_next_trait_solver::{
+    normalize::NormalizationWasAmbiguous, placeholder::BoundVarReplacer,
+    solve::SolverDelegateEvalExt,
+};
 use rustc_type_ir::{
-    AliasRelationDirection, FallibleTypeFolder, Flags, Interner, TermKind, TypeFoldable,
-    TypeFolder, TypeSuperFoldable, TypeVisitableExt, UniverseIndex,
-    inherent::{IntoKind, Term as _},
+    FallibleTypeFolder, Flags, InferConst, InferCtxtLike, InferTy, Interner, IsRigid,
+    ProjectionPredicate, TypeFoldable, TypeFolder, TypeSuperFoldable, TypeSuperVisitable,
+    TypeVisitable, TypeVisitableExt, TypeVisitor, UniverseIndex,
+    data_structures::ensure_sufficient_stack,
+    inherent::{IntoKind, Predicate as _, Term as _},
+    solve::Certainty,
 };
 
 use crate::next_solver::{
-    Binder, Const, ConstKind, DbInterner, Goal, ParamEnv, Predicate, PredicateKind, Term, Ty,
-    TyKind,
+    AliasTerm, Binder, Const, ConstKind, DbInterner, Goal, ParamEnv, Predicate, Region, RegionKind,
+    SolverContext, Term, Ty, TyKind, Unnormalized,
     fulfill::{FulfillmentCtxt, NextSolverError},
     infer::{
-        InferCtxt,
+        InferCtxt, Normalized,
         at::At,
-        traits::{Obligation, ObligationCause},
+        traits::{Obligation, ObligationCause, PredicateObligations},
     },
+    resolve,
     util::PlaceholderReplacer,
 };
 
-/// Deeply normalize all aliases in `value`. This does not handle inference and expects
-/// its input to be already fully resolved.
-pub fn deeply_normalize<'db, T>(at: At<'_, 'db>, value: T) -> Result<T, Vec<NextSolverError<'db>>>
+/// see `normalize_with_universes`.
+pub fn normalize<'db, T>(at: At<'_, 'db>, value: Unnormalized<'db, T>) -> Normalized<'db, T>
 where
     T: TypeFoldable<DbInterner<'db>>,
 {
-    assert!(!value.has_escaping_bound_vars());
+    normalize_with_universes(at, value, vec![])
+}
+
+/// Like `deeply_normalize`, but we handle ambiguity and inference variables in this routine.
+/// The behavior should be same as the old solver.
+/// For error, we return an infer var plus the failed obligation.
+/// For ambiguity, we have two cases:
+///   - has_escaping_bound_vars: return the original alias.
+///   - otherwise: return the normalized result. It can be (partially) inferred
+///     even if the evaluation result is ambiguous.
+fn normalize_with_universes<'db, T>(
+    at: At<'_, 'db>,
+    value: Unnormalized<'db, T>,
+    universes: Vec<Option<UniverseIndex>>,
+) -> Normalized<'db, T>
+where
+    T: TypeFoldable<DbInterner<'db>>,
+{
+    let infcx = at.infcx;
+    let value = value.skip_normalization();
+    let value = infcx.resolve_vars_if_possible(value);
+
+    if !infcx.interner.renormalize_rigid_aliases() && !value.has_non_rigid_aliases() {
+        return Normalized { value, obligations: Default::default() };
+    }
+
+    let original_value = value.clone();
+    let mut stalled_goals = vec![];
+    let mut folder = NormalizationFolder::new(infcx, universes.clone(), |alias_term| {
+        let delegate = <&SolverContext<'db>>::from(infcx);
+        let infer_term = delegate.next_term_var_of_alias_kind(alias_term, at.cause.span());
+        let predicate = ProjectionPredicate { projection_term: alias_term, term: infer_term };
+        let goal = Goal::new(infcx.interner, at.param_env, predicate);
+        let result = match delegate.evaluate_root_goal(goal, at.cause.span(), None) {
+            Ok(result) => result,
+            Err(err) => return Err(err),
+        };
+        let normalized = infcx.resolve_vars_if_possible(infer_term);
+        let normalization_was_ambiguous = match result.certainty {
+            Certainty::Yes => NormalizationWasAmbiguous::No,
+            Certainty::Maybe { .. } => {
+                stalled_goals.push(result.goal);
+                NormalizationWasAmbiguous::Yes
+            }
+        };
+        Ok((normalized, normalization_was_ambiguous))
+    });
+    if let Ok(value) = value.try_fold_with(&mut folder) {
+        let obligations = stalled_goals
+            .into_iter()
+            .map(|goal| {
+                Obligation::new(infcx.interner, at.cause.clone(), goal.param_env, goal.predicate)
+            })
+            .collect();
+        Normalized { value, obligations }
+    } else {
+        let mut replacer = ReplaceAliasWithInfer { at, obligations: Default::default(), universes };
+        let value = original_value.fold_with(&mut replacer);
+        Normalized { value, obligations: replacer.obligations }
+    }
+}
+
+struct ReplaceAliasWithInfer<'me, 'db> {
+    at: At<'me, 'db>,
+    obligations: PredicateObligations<'db>,
+    universes: Vec<Option<UniverseIndex>>,
+}
+
+impl<'me, 'db> ReplaceAliasWithInfer<'me, 'db> {
+    fn term_to_infer(&mut self, alias_term: AliasTerm<'db>) -> Term<'db> {
+        let infcx = self.at.infcx;
+        let infer_term = infcx.next_term_var_of_alias_kind(alias_term, self.at.cause.span());
+        let obligation = Obligation::new(
+            infcx.interner,
+            self.at.cause.clone(),
+            self.at.param_env,
+            ProjectionPredicate { projection_term: alias_term, term: infer_term },
+        );
+        self.obligations.push(obligation);
+        infer_term
+    }
+}
+
+impl<'me, 'db> TypeFolder<DbInterner<'db>> for ReplaceAliasWithInfer<'me, 'db> {
+    fn cx(&self) -> DbInterner<'db> {
+        self.at.infcx.interner
+    }
+
+    fn fold_binder<T: TypeFoldable<DbInterner<'db>>>(
+        &mut self,
+        t: Binder<'db, T>,
+    ) -> Binder<'db, T> {
+        self.universes.push(None);
+        let t = t.super_fold_with(self);
+        self.universes.pop();
+        t
+    }
+
+    fn fold_ty(&mut self, ty: Ty<'db>) -> Ty<'db> {
+        if !self.cx().renormalize_rigid_aliases() && !ty.has_non_rigid_aliases() {
+            return ty;
+        }
+
+        let ty = ty.super_fold_with(self);
+        let TyKind::Alias(orig_is_rigid, alias) = ty.kind() else { return ty };
+        if !self.cx().renormalize_rigid_aliases() && orig_is_rigid == IsRigid::Yes {
+            return ty;
+        }
+
+        if ty.has_escaping_bound_vars() {
+            let (replaced, ..) =
+                BoundVarReplacer::replace_bound_vars(self.at.infcx, &mut self.universes, alias);
+            let _ = self.term_to_infer(replaced.into());
+            ty
+        } else {
+            self.term_to_infer(alias.into()).expect_type()
+        }
+    }
+
+    fn fold_const(&mut self, ct: Const<'db>) -> Const<'db> {
+        if !self.cx().renormalize_rigid_aliases() && !ct.has_non_rigid_aliases() {
+            return ct;
+        }
+
+        let ct = ct.super_fold_with(self);
+        let ConstKind::Alias(orig_is_rigid, alias_const) = ct.kind() else { return ct };
+        if !self.cx().renormalize_rigid_aliases() && orig_is_rigid == IsRigid::Yes {
+            return ct;
+        }
+
+        if ct.has_escaping_bound_vars() {
+            let (replaced, ..) = BoundVarReplacer::replace_bound_vars(
+                self.at.infcx,
+                &mut self.universes,
+                alias_const,
+            );
+            let _ = self.term_to_infer(replaced.into());
+            ct
+        } else {
+            self.term_to_infer(alias_const.into()).expect_const()
+        }
+    }
+}
+
+/// Deeply normalize all aliases in `value`. This does not handle inference and expects
+/// its input to be already fully resolved.
+pub fn deeply_normalize<'db, T>(
+    at: At<'_, 'db>,
+    value: Unnormalized<'db, T>,
+) -> Result<T, Vec<NextSolverError<'db>>>
+where
+    T: TypeFoldable<DbInterner<'db>>,
+{
+    assert!(!value.as_ref().skip_normalization().has_escaping_bound_vars());
     deeply_normalize_with_skipped_universes(at, value, vec![])
 }
 
@@ -35,7 +194,7 @@ where
 /// `normalize_erasing_regions`, which skips binders as it walks through a type.
 pub fn deeply_normalize_with_skipped_universes<'db, T>(
     at: At<'_, 'db>,
-    value: T,
+    value: Unnormalized<'db, T>,
     universes: Vec<Option<UniverseIndex>>,
 ) -> Result<T, Vec<NextSolverError<'db>>>
 where
@@ -61,108 +220,157 @@ where
 /// the underlying infcx has any stalled coroutine def ids.
 pub fn deeply_normalize_with_skipped_universes_and_ambiguous_coroutine_goals<'db, T>(
     at: At<'_, 'db>,
-    value: T,
+    value: Unnormalized<'db, T>,
     universes: Vec<Option<UniverseIndex>>,
 ) -> Result<(T, Vec<Goal<'db, Predicate<'db>>>), Vec<NextSolverError<'db>>>
 where
     T: TypeFoldable<DbInterner<'db>>,
 {
-    let fulfill_cx = FulfillmentCtxt::new(at.infcx);
-    let mut folder = NormalizationFolder {
-        at,
-        fulfill_cx,
-        depth: 0,
-        universes,
-        stalled_coroutine_goals: vec![],
-    };
-    let value = value.try_fold_with(&mut folder)?;
-    let errors = folder.fulfill_cx.evaluate_obligations_error_on_ambiguity(at.infcx);
-    if errors.is_empty() { Ok((value, folder.stalled_coroutine_goals)) } else { Err(errors) }
+    let Normalized { value, obligations } = normalize_with_universes(at, value, universes);
+
+    let mut fulfill_cx = FulfillmentCtxt::new(at.infcx);
+    for pred in obligations {
+        fulfill_cx.register_predicate_obligation(at.infcx, pred);
+    }
+
+    let errors = fulfill_cx.try_evaluate_obligations(at.infcx);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    let stalled_coroutine_goals = fulfill_cx
+        .drain_stalled_obligations_for_coroutines(at.infcx)
+        .into_iter()
+        .map(|obl| obl.as_goal())
+        .collect();
+
+    let errors = fulfill_cx.collect_remaining_errors(at.infcx);
+    if !errors.is_empty() {
+        return Err(errors);
+    }
+
+    Ok((value, stalled_coroutine_goals))
 }
 
-struct NormalizationFolder<'me, 'db> {
-    at: At<'me, 'db>,
-    fulfill_cx: FulfillmentCtxt<'db>,
-    depth: usize,
+/// This folder normalizes value and collects ambiguous goals.
+///
+/// Note that for ambiguous alias which contains escaping bound vars,
+/// we just return the original alias and don't collect the ambiguous goal.
+pub struct NormalizationFolder<'a, 'db, F> {
+    infcx: &'a InferCtxt<'db>,
     universes: Vec<Option<UniverseIndex>>,
-    stalled_coroutine_goals: Vec<Goal<'db, Predicate<'db>>>,
+    normalize: F,
 }
 
-impl<'db> NormalizationFolder<'_, 'db> {
+#[derive(PartialEq, Eq)]
+enum HasEscapingBoundVars {
+    Yes,
+    No,
+}
+
+/// Finds the max universe present in infer vars.
+struct MaxUniverse<'a, 'db> {
+    infcx: &'a InferCtxt<'db>,
+    max_universe: UniverseIndex,
+}
+
+impl<'a, 'db> MaxUniverse<'a, 'db> {
+    fn new(infcx: &'a InferCtxt<'db>) -> Self {
+        MaxUniverse { infcx, max_universe: UniverseIndex::ROOT }
+    }
+
+    fn max_universe(self) -> UniverseIndex {
+        self.max_universe
+    }
+}
+
+impl<'a, 'db> TypeVisitor<DbInterner<'db>> for MaxUniverse<'a, 'db> {
+    type Result = ();
+
+    fn visit_ty(&mut self, t: Ty<'db>) {
+        if !t.has_infer() {
+            return;
+        }
+
+        if let TyKind::Infer(InferTy::TyVar(vid)) = t.kind() {
+            // We shallow resolved the infer var before.
+            // So it should be a unresolved infer var with an universe.
+            self.max_universe = self.max_universe.max(self.infcx.universe_of_ty(vid).unwrap());
+        }
+
+        t.super_visit_with(self)
+    }
+
+    fn visit_const(&mut self, c: Const<'db>) {
+        if !c.has_infer() {
+            return;
+        }
+
+        if let ConstKind::Infer(InferConst::Var(vid)) = c.kind() {
+            // We shallow resolved the infer var before.
+            // So it should be a unresolved infer var with an universe.
+            self.max_universe = self.max_universe.max(self.infcx.universe_of_ct(vid).unwrap());
+        }
+
+        c.super_visit_with(self)
+    }
+
+    fn visit_region(&mut self, r: Region<'db>) {
+        if let RegionKind::ReVar(vid) = r.kind() {
+            self.max_universe = self.max_universe.max(self.infcx.universe_of_lt(vid).unwrap());
+        }
+    }
+}
+
+impl<'a, 'db, F, E> NormalizationFolder<'a, 'db, F>
+where
+    F: FnMut(AliasTerm<'db>) -> Result<(Term<'db>, NormalizationWasAmbiguous), E>,
+{
+    pub fn new(
+        infcx: &'a InferCtxt<'db>,
+        universes: Vec<Option<UniverseIndex>>,
+        normalize: F,
+    ) -> Self {
+        Self { infcx, universes, normalize }
+    }
+
     fn normalize_alias_term(
         &mut self,
-        alias_term: Term<'db>,
-    ) -> Result<Term<'db>, Vec<NextSolverError<'db>>> {
-        let infcx = self.at.infcx;
-        let interner = infcx.interner;
-        let recursion_limit = interner.recursion_limit();
+        alias_term: AliasTerm<'db>,
+        has_escaping: HasEscapingBoundVars,
+    ) -> Result<Option<Term<'db>>, E> {
+        let (normalized, normalization_was_ambiguous) = (self.normalize)(alias_term)?;
 
-        self.depth += 1;
-
-        let infer_term = infcx.next_term_var_of_kind(alias_term, self.at.cause.span());
-        let obligation = Obligation::new(
-            interner,
-            *self.at.cause,
-            self.at.param_env,
-            PredicateKind::AliasRelate(alias_term, infer_term, AliasRelationDirection::Equate),
-        );
-
-        if self.depth > recursion_limit {
-            //     let term = alias_term.to_alias_term().unwrap();
-            //     self.at.infcx.err_ctxt().report_overflow_error(
-            //         OverflowCause::DeeplyNormalize(term),
-            //         self.at.cause.span,
-            //         true,
-            //         |_| {},
-            //     );
-            return Err(vec![NextSolverError::Overflow(obligation)]);
+        // Return ambiguous higher ranked alias as is, if
+        //   - it contains escaping vars, and
+        //   - the normalized term contains infer vars which may mention
+        //     temporary placeholders after we've already mapped them back
+        //     to bound vars.
+        //
+        // We can normalize the ambiguous alias again after the binder is instantiated.
+        if normalization_was_ambiguous == NormalizationWasAmbiguous::Yes
+            && has_escaping == HasEscapingBoundVars::Yes
+        {
+            let mut visitor = MaxUniverse::new(self.infcx);
+            normalized.visit_with(&mut visitor);
+            let max_universe = visitor.max_universe();
+            if max_universe.can_name(self.universes.first().unwrap().unwrap()) {
+                return Ok(None);
+            }
         }
 
-        self.fulfill_cx.register_predicate_obligation(infcx, obligation);
-        self.select_all_and_stall_coroutine_predicates()?;
-
-        // Alias is guaranteed to be fully structurally resolved,
-        // so we can super fold here.
-        let term = infcx.resolve_vars_if_possible(infer_term);
-        // super-folding the `term` will directly fold the `Ty` or `Const` so
-        // we have to match on the term and super-fold them manually.
-        let result = match term.kind() {
-            TermKind::Ty(ty) => ty.try_super_fold_with(self)?.into(),
-            TermKind::Const(ct) => ct.try_super_fold_with(self)?.into(),
-        };
-        self.depth -= 1;
-        Ok(result)
-    }
-
-    fn select_all_and_stall_coroutine_predicates(
-        &mut self,
-    ) -> Result<(), Vec<NextSolverError<'db>>> {
-        let errors = self.fulfill_cx.try_evaluate_obligations(self.at.infcx);
-        if !errors.is_empty() {
-            return Err(errors);
-        }
-
-        self.stalled_coroutine_goals.extend(
-            self.fulfill_cx
-                .drain_stalled_obligations_for_coroutines(self.at.infcx)
-                .into_iter()
-                .map(|obl| obl.as_goal()),
-        );
-
-        let errors = self.fulfill_cx.collect_remaining_errors(self.at.infcx);
-        if !errors.is_empty() {
-            return Err(errors);
-        }
-
-        Ok(())
+        Ok(Some(normalized))
     }
 }
 
-impl<'db> FallibleTypeFolder<DbInterner<'db>> for NormalizationFolder<'_, 'db> {
-    type Error = Vec<NextSolverError<'db>>;
+impl<'a, 'db, F, E> FallibleTypeFolder<DbInterner<'db>> for NormalizationFolder<'a, 'db, F>
+where
+    F: FnMut(AliasTerm<'db>) -> Result<(Term<'db>, NormalizationWasAmbiguous), E>,
+{
+    type Error = E;
 
     fn cx(&self) -> DbInterner<'db> {
-        self.at.infcx.interner
+        self.infcx.cx()
     }
 
     fn try_fold_binder<T: TypeFoldable<DbInterner<'db>>>(
@@ -176,55 +384,113 @@ impl<'db> FallibleTypeFolder<DbInterner<'db>> for NormalizationFolder<'_, 'db> {
     }
 
     fn try_fold_ty(&mut self, ty: Ty<'db>) -> Result<Ty<'db>, Self::Error> {
-        let infcx = self.at.infcx;
-        debug_assert_eq!(ty, infcx.shallow_resolve(ty));
-        if !ty.has_aliases() {
+        let infcx = self.infcx;
+        let original = ty;
+
+        if !self.cx().renormalize_rigid_aliases() && !ty.has_non_rigid_aliases() {
             return Ok(ty);
         }
 
-        let TyKind::Alias(..) = ty.kind() else { return ty.try_super_fold_with(self) };
+        // With eager normalization, we should normalize the args of alias before
+        // normalizing the alias itself.
+        let ty = ty.try_super_fold_with(self)?;
+        let TyKind::Alias(orig_is_rigid, alias_ty) = ty.kind() else { return Ok(ty) };
+        // We support ambiguous aliases inside rigid alias. So we still recognize
+        // the rigidness of the outer alias.
+        if !self.cx().renormalize_rigid_aliases() && orig_is_rigid == IsRigid::Yes {
+            return Ok(ty);
+        }
 
-        if ty.has_escaping_bound_vars() {
-            let (ty, mapped_regions, mapped_types, mapped_consts) =
-                BoundVarReplacer::replace_bound_vars(infcx, &mut self.universes, ty);
-            let result = self.normalize_alias_term(ty.into())?.expect_type();
-            Ok(PlaceholderReplacer::replace_placeholders(
-                infcx,
+        let normalized = if ty.has_escaping_bound_vars() {
+            let (alias_ty, mapped_regions, mapped_types, mapped_consts) =
+                BoundVarReplacer::replace_bound_vars(infcx, &mut self.universes, alias_ty);
+            let Some(result) = ensure_sufficient_stack(|| {
+                self.normalize_alias_term(alias_ty.into(), HasEscapingBoundVars::Yes)
+            })?
+            else {
+                return Ok(ty);
+            };
+
+            PlaceholderReplacer::replace_placeholders(
+                &*infcx,
                 mapped_regions,
                 mapped_types,
                 mapped_consts,
                 &self.universes,
-                result,
-            ))
+                result.expect_ty(),
+            )
         } else {
-            Ok(self.normalize_alias_term(ty.into())?.expect_type())
+            ensure_sufficient_stack(|| {
+                self.normalize_alias_term(alias_ty.into(), HasEscapingBoundVars::No)
+            })?
+            .map(|term| term.expect_ty())
+            .unwrap_or(ty)
+        };
+
+        if self.cx().renormalize_rigid_aliases() && orig_is_rigid == IsRigid::Yes {
+            // find out missing typing env change.
+            let original = resolve::eager_resolve_vars(infcx, original);
+            let normalized = resolve::eager_resolve_vars(infcx, normalized);
+            assert_eq!(original, normalized, "rigid alias is further normalized");
         }
+        Ok(normalized)
     }
 
     fn try_fold_const(&mut self, ct: Const<'db>) -> Result<Const<'db>, Self::Error> {
-        let infcx = self.at.infcx;
-        debug_assert_eq!(ct, infcx.shallow_resolve_const(ct));
-        if !ct.has_aliases() {
+        let infcx = self.infcx;
+        let original = ct;
+
+        if !self.cx().renormalize_rigid_aliases() && !ct.has_non_rigid_aliases() {
             return Ok(ct);
         }
 
-        let ConstKind::Alias(is_rigid, ..) = ct.kind() else { return ct.try_super_fold_with(self) };
+        // With eager normalization, we should normalize the args of alias before
+        // normalizing the alias itself.
+        let ct = ct.try_super_fold_with(self)?;
+        let ConstKind::Alias(orig_is_rigid, alias_const) = ct.kind() else { return Ok(ct) };
+        // We support ambiguous aliases inside rigid alias. So we still recognize
+        // the rigidness of the outer alias.
+        if !self.cx().renormalize_rigid_aliases() && orig_is_rigid == IsRigid::Yes {
+            return Ok(ct);
+        }
 
-        if ct.has_escaping_bound_vars() {
-            let (ct, mapped_regions, mapped_types, mapped_consts) =
-                BoundVarReplacer::replace_bound_vars(infcx, &mut self.universes, ct);
-            let result = self.normalize_alias_term(ct.into())?.expect_const();
-            Ok(PlaceholderReplacer::replace_placeholders(
+        let normalized = if ct.has_escaping_bound_vars() {
+            let (alias_const, mapped_regions, mapped_types, mapped_consts) =
+                BoundVarReplacer::replace_bound_vars(infcx, &mut self.universes, alias_const);
+            let Some(result) = ensure_sufficient_stack(|| {
+                self.normalize_alias_term(alias_const.into(), HasEscapingBoundVars::Yes)
+            })?
+            else {
+                return Ok(ct);
+            };
+            PlaceholderReplacer::replace_placeholders(
                 infcx,
                 mapped_regions,
                 mapped_types,
                 mapped_consts,
                 &self.universes,
-                result,
-            ))
+                result.expect_const(),
+            )
         } else {
-            Ok(self.normalize_alias_term(ct.into())?.expect_const())
+            ensure_sufficient_stack(|| {
+                self.normalize_alias_term(alias_const.into(), HasEscapingBoundVars::No)
+            })?
+            .map(|term| term.expect_const())
+            .unwrap_or(ct)
+        };
+
+        if self.cx().renormalize_rigid_aliases() && orig_is_rigid == IsRigid::Yes {
+            // find out missing typing env change.
+            let original = resolve::eager_resolve_vars(infcx, original);
+            let normalized = resolve::eager_resolve_vars(infcx, normalized);
+            assert_eq!(original, normalized, "rigid alias is further normalized");
         }
+
+        Ok(normalized)
+    }
+
+    fn try_fold_predicate(&mut self, p: Predicate<'db>) -> Result<Predicate<'db>, Self::Error> {
+        if p.allow_normalization() { p.try_super_fold_with(self) } else { Ok(p) }
     }
 }
 
@@ -239,8 +505,8 @@ pub(crate) fn deeply_normalize_for_diagnostics<'db, T: TypeFoldable<DbInterner<'
     })
 }
 
-struct DeeplyNormalizeForDiagnosticsFolder<'a, 'tcx> {
-    at: At<'a, 'tcx>,
+struct DeeplyNormalizeForDiagnosticsFolder<'a, 'db> {
+    at: At<'a, 'db>,
 }
 
 impl<'db> TypeFolder<DbInterner<'db>> for DeeplyNormalizeForDiagnosticsFolder<'_, 'db> {
@@ -250,10 +516,10 @@ impl<'db> TypeFolder<DbInterner<'db>> for DeeplyNormalizeForDiagnosticsFolder<'_
 
     fn fold_ty(&mut self, ty: Ty<'db>) -> Ty<'db> {
         let infcx = self.at.infcx;
-        let result: Result<_, Vec<NextSolverError<'db>>> = infcx.commit_if_ok(|_| {
+        let result: Result<_, Vec<_>> = infcx.commit_if_ok(|_| {
             deeply_normalize_with_skipped_universes_and_ambiguous_coroutine_goals(
                 self.at,
-                ty,
+                Unnormalized::new_wip(ty),
                 vec![None; ty.outer_exclusive_binder().as_usize()],
             )
         });
@@ -265,10 +531,10 @@ impl<'db> TypeFolder<DbInterner<'db>> for DeeplyNormalizeForDiagnosticsFolder<'_
 
     fn fold_const(&mut self, ct: Const<'db>) -> Const<'db> {
         let infcx = self.at.infcx;
-        let result: Result<_, Vec<NextSolverError<'db>>> = infcx.commit_if_ok(|_| {
+        let result: Result<_, Vec<_>> = infcx.commit_if_ok(|_| {
             deeply_normalize_with_skipped_universes_and_ambiguous_coroutine_goals(
                 self.at,
-                ct,
+                Unnormalized::new_wip(ct),
                 vec![None; ct.outer_exclusive_binder().as_usize()],
             )
         });

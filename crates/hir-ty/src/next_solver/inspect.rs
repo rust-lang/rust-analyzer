@@ -16,10 +16,7 @@ use crate::{
         DbInterner, GenericArg, GenericArgs, Goal, NormalizesTo, ParamEnv, Predicate,
         PredicateKind, QueryResult, SolverContext, Term,
         fulfill::NextSolverError,
-        infer::{
-            InferCtxt,
-            traits::{Obligation, ObligationCause},
-        },
+        infer::{InferCtxt, traits::ObligationCause},
         obligation_ctxt::ObligationCtxt,
     },
 };
@@ -244,48 +241,9 @@ impl<'a, 'db> InspectCandidate<'a, 'db> {
     ) -> InspectGoal<'a, 'db> {
         let infcx = self.goal.infcx;
         match goal.predicate.kind().no_bound_vars() {
-            Some(PredicateKind::NormalizesTo(NormalizesTo { alias, term })) => {
-                let unconstrained_term = infcx.next_term_var_of_kind(term, span);
-                let goal =
-                    goal.with(infcx.interner, NormalizesTo { alias, term: unconstrained_term });
-                // We have to use a `probe` here as evaluating a `NormalizesTo` can constrain the
-                // expected term. This means that candidates which only fail due to nested goals
-                // and which normalize to a different term then the final result could ICE: when
-                // building their proof tree, the expected term was unconstrained, but when
-                // instantiating the candidate it is already constrained to the result of another
-                // candidate.
-                let normalizes_to_term_hack = NormalizesToTermHack { term, unconstrained_term };
-                let (proof_tree, nested_goals_result) = infcx.probe(|_| {
-                    // Here, if we have any nested goals, then we make sure to apply them
-                    // considering the constrained RHS, and pass the resulting certainty to
-                    // `InspectGoal::new` so that the goal has the right result (and maintains
-                    // the impression that we don't do this normalizes-to infer hack at all).
-                    let (nested, proof_tree) = infcx.evaluate_root_goal_for_proof_tree(goal, span);
-                    let nested_goals_result = nested.and_then(|nested| {
-                        normalizes_to_term_hack.constrain_and(
-                            infcx,
-                            proof_tree.uncanonicalized_goal.param_env,
-                            |ocx| {
-                                ocx.register_obligations(nested.0.into_iter().map(|(_, goal)| {
-                                    Obligation::new(
-                                        infcx.interner,
-                                        ObligationCause::dummy(),
-                                        goal.param_env,
-                                        goal.predicate,
-                                    )
-                                }));
-                            },
-                        )
-                    });
-                    (proof_tree, nested_goals_result)
-                });
-                InspectGoal::new(
-                    infcx,
-                    self.goal.depth + 1,
-                    proof_tree,
-                    Some((normalizes_to_term_hack, nested_goals_result)),
-                    source,
-                )
+            Some(PredicateKind::NormalizesTo(NormalizesTo { .. })) => {
+                // We don't handle `NormalizesTo` as a nested goal
+                unreachable!()
             }
             _ => {
                 // We're using a probe here as evaluating a goal could constrain

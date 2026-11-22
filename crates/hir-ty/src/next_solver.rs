@@ -23,6 +23,7 @@ pub mod obligation_ctxt;
 mod opaques;
 pub mod predicate;
 mod region;
+pub(crate) mod resolve;
 mod solver;
 pub mod storeable;
 mod structural_normalize;

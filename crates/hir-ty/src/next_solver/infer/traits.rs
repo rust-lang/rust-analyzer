@@ -19,7 +19,7 @@ use tracing::debug;
 use crate::{
     Span,
     next_solver::{
-        Clause, DbInterner, Goal, ParamEnv, PolyTraitPredicate, Predicate, TraitPredicate,
+        Clause, DbInterner, Goal, ParamEnv, PolyTraitPredicate, Predicate, Term, TraitPredicate,
         TraitRef, Ty,
     },
 };
@@ -206,6 +206,21 @@ impl<'db, O> Obligation<'db, O> {
         value: impl Upcast<DbInterner<'db>, P>,
     ) -> Obligation<'db, P> {
         Obligation::with_depth(tcx, self.cause, self.recursion_depth, self.param_env, value)
+    }
+}
+
+/// Copied from `rustc_infer::traits::project::Normalized`
+#[derive(Clone)]
+pub struct Normalized<'db, T> {
+    pub value: T,
+    pub obligations: PredicateObligations<'db>,
+}
+
+pub type NormalizedTerm<'db> = Normalized<'db, Term<'db>>;
+
+impl<'db, T> Normalized<'db, T> {
+    pub fn with<U>(self, value: U) -> Normalized<'db, U> {
+        Normalized { value, obligations: self.obligations }
     }
 }
 

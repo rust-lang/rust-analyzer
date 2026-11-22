@@ -541,7 +541,7 @@ pub(super) mod resolve_completely {
         infer::unify::InferenceTable,
         next_solver::{
             Const, ConstKind, DbInterner, DefaultAny, GenericArg, Goal, Predicate, Region, Term,
-            TermKind, Ty, TyKind,
+            TermKind, Ty, TyKind, Unnormalized,
             infer::{resolve::ReplaceInferWithError, traits::ObligationCause},
             normalize::deeply_normalize_with_skipped_universes_and_ambiguous_coroutine_goals,
         },
@@ -782,7 +782,9 @@ pub(super) mod resolve_completely {
                 let at = self.ctx.table.at(&cause);
                 let universes = vec![None; outer_exclusive_binder(value).as_usize()];
                 match deeply_normalize_with_skipped_universes_and_ambiguous_coroutine_goals(
-                    at, value, universes,
+                    at,
+                    Unnormalized::new_wip(value),
+                    universes,
                 ) {
                     Ok((value, goals)) => {
                         self.nested_goals.extend(goals);

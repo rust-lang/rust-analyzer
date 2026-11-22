@@ -7,7 +7,7 @@ use hir_def::{
 use rustc_next_trait_solver::delegate::SolverDelegate;
 use rustc_type_ir::{
     AliasTyKind, GenericArgKind, InferCtxtLike, InferTy, Interner, PredicatePolarity, TypeFlags,
-    TypeVisitableExt,
+    TypeFoldable, TypeVisitableExt,
     inherent::{Const as _, IntoKind, Term as _, Ty as _},
     lang_items::SolverTraitLangItem,
     solve::{Certainty, FetchEligibleAssocItemResponse, NoSolution, VisibleForLeakCheck},
@@ -22,7 +22,8 @@ use crate::{
         CoercePredicate, ErrorGuaranteed, FreeConstAliasId, GeneralConstIdWrapper, GenericArgs,
         ImplOrTraitAssocTermId, InherentAssocConstId, OpaqueTyIdWrapper, ParamEnv, Predicate,
         PredicateKind, RegionConstraint, SubtypePredicate, TermId, TraitAssocConstId,
-        TraitAssocTermId, Ty, TyKind, TypingMode, fold::fold_tys, util::sizedness_fast_path,
+        TraitAssocTermId, Ty, TyKind, TypingMode,
+        util::{BottomUpFolder, sizedness_fast_path},
     },
 };
 
@@ -152,14 +153,21 @@ impl<'db> SolverDelegate for SolverContext<'db> {
         goals.push(Goal::new(interner, param_env, ClauseKind::WellFormed(hidden_ty.into())));
 
         let replace_opaques_in = |clause: Clause<'db>| {
-            fold_tys(interner, clause, |ty| match ty.kind() {
-                // Replace all other mentions of the same opaque type with the hidden type,
-                // as the bounds must hold on the hidden type after all.
-                TyKind::Alias(
-                    is_rigid,
-                    AliasTy { kind: AliasTyKind::Opaque { def_id: def_id2 }, args: args2, .. },
-                ) if opaque_id == def_id2 && args == args2 => hidden_ty,
-                _ => ty,
+            clause.fold_with(&mut BottomUpFolder {
+                interner,
+                ty_op: |ty| match ty.kind() {
+                    // Replace all other mentions of the same opaque type with the hidden type,
+                    // as the bounds must hold on the hidden type after all.
+                    TyKind::Alias(
+                        _,
+                        AliasTy {
+                            kind: AliasTyKind::Opaque { def_id: def_id2 }, args: args2, ..
+                        },
+                    ) if opaque_id == def_id2 && args == args2 => hidden_ty,
+                    _ => ty,
+                },
+                lt_op: |lt| lt,
+                ct_op: |ct| ct,
             })
         };
 

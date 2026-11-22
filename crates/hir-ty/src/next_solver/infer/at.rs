@@ -34,7 +34,7 @@ use rustc_type_ir::{
 use crate::next_solver::{
     AliasTerm, AliasTy, Binder, Const, DbInterner, GenericArg, Goal, ParamEnv,
     PolyExistentialProjection, PolyExistentialTraitRef, PolyFnSig, Predicate, Region, Term,
-    TraitRef, Ty,
+    TraitRef, Ty, Unnormalized,
     fulfill::NextSolverError,
     infer::relate::lattice::{LatticeOp, LatticeOpKind},
 };
@@ -165,11 +165,12 @@ impl<'a, 'db> At<'a, 'db> {
 
     /// Deeply normalizes `value`, replacing all aliases which can by normalized in
     /// the current environment. This errors in case normalization fails or is ambiguous.
+    // FIXME: take `Unnormalized<T>` here
     pub fn deeply_normalize<T>(self, value: T) -> Result<T, Vec<NextSolverError<'db>>>
     where
         T: TypeFoldable<DbInterner<'db>>,
     {
-        crate::next_solver::normalize::deeply_normalize(self, value)
+        crate::next_solver::normalize::deeply_normalize(self, Unnormalized::new_wip(value))
     }
 
     /// Computes the least-upper-bound, or mutual supertype, of two

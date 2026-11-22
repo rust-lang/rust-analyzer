@@ -117,7 +117,6 @@ fn fulfillment_error_for_no_solution<'db>(
     root_obligation: PredicateObligation<'db>,
 ) -> FulfillmentError<'db> {
     let interner = infcx.interner;
-    let db = interner.db;
     let (obligation, parent_trait_obligations) =
         find_best_leaf_obligation(infcx, &root_obligation, false);
 

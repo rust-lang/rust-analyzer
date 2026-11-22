@@ -26,12 +26,12 @@ use tracing::{debug, instrument};
 use traits::{ObligationCause, PredicateObligations};
 use unify_key::{ConstVariableValue, ConstVidKey};
 
-pub use crate::next_solver::infer::traits::ObligationInspector;
+pub use crate::next_solver::infer::traits::{Normalized, ObligationInspector};
 use crate::{
     Span,
     next_solver::{
-        ArgOutlivesPredicate, BoundConst, BoundRegion, BoundTy, BoundVariableKind, Goal, Predicate,
-        SolverContext, TypingEnv,
+        AliasTermKind, ArgOutlivesPredicate, BoundConst, BoundRegion, BoundTy, BoundVariableKind,
+        Goal, Predicate, SolverContext, TypingEnv,
         fold::BoundVarReplacerDelegate,
         infer::{at::ToTrace, select::EvaluationResult, traits::PredicateObligation},
         obligation_ctxt::ObligationCtxt,
@@ -800,10 +800,16 @@ impl<'db> InferCtxt<'db> {
         Region::new_var(self.interner, region_var)
     }
 
-    pub fn next_term_var_of_kind(&self, term: Term<'db>, span: Span) -> Term<'db> {
-        match term.kind() {
-            TermKind::Ty(_) => self.next_ty_var(span).into(),
-            TermKind::Const(_) => self.next_const_var(span).into(),
+    pub fn next_term_var_of_alias_kind(&self, alias_term: AliasTerm<'db>, span: Span) -> Term<'db> {
+        match alias_term.kind {
+            AliasTermKind::ProjectionTy { .. }
+            | AliasTermKind::InherentTy { .. }
+            | AliasTermKind::OpaqueTy { .. }
+            | AliasTermKind::FreeTy { .. } => self.next_ty_var(span).into(),
+            AliasTermKind::FreeConst { .. }
+            | AliasTermKind::InherentConst { .. }
+            | AliasTermKind::AnonConst { .. }
+            | AliasTermKind::ProjectionConst { .. } => self.next_const_var(span).into(),
         }
     }
 
