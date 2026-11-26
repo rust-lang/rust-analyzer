@@ -1026,11 +1026,14 @@ fn classify_name_ref<'db>(
         }
 
         let mut receiver_ty = receiver.as_ref().and_then(|it| sema.type_of_expr(it));
-        if receiver_is_ambiguous_float_literal {
+        let krate = sema.scope(original_file).map(|scope| scope.krate());
+        if receiver_is_ambiguous_float_literal && let Some(krate) = krate {
             // `123.|` is parsed as a float but should actually be an integer.
             always!(receiver_ty.as_ref().is_none_or(|receiver_ty| receiver_ty.original.is_float()));
-            receiver_ty =
-                Some(TypeInfo { original: hir::BuiltinType::i32().ty(sema.db), adjusted: None });
+            receiver_ty = Some(TypeInfo {
+                original: hir::BuiltinType::i32().ty(sema.db, krate),
+                adjusted: None,
+            });
         }
 
         let kind = NameRefKind::DotAccess(DotAccess {
