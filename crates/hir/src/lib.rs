@@ -921,11 +921,11 @@ impl Struct {
     }
 
     pub fn ty(self, db: &dyn HirDatabase) -> Type<'_> {
-        Type::from_def(db, self.id)
+        Type::from_adt(db, self.id)
     }
 
     pub fn constructor_ty(self, db: &dyn HirDatabase) -> Type<'_> {
-        Type::from_value_def(db, self.id)
+        Type::from_value_def(db, self.id, self.krate(db))
     }
 
     pub fn repr(self, db: &dyn HirDatabase) -> Option<ReprOptions> {
@@ -972,11 +972,11 @@ impl Union {
     }
 
     pub fn ty(self, db: &dyn HirDatabase) -> Type<'_> {
-        Type::from_def(db, self.id)
+        Type::from_adt(db, self.id)
     }
 
     pub fn constructor_ty(self, db: &dyn HirDatabase) -> Type<'_> {
-        Type::from_value_def(db, self.id)
+        Type::from_value_def(db, self.id, self.krate(db))
     }
 
     pub fn kind(self, db: &dyn HirDatabase) -> StructKind {
@@ -1035,14 +1035,14 @@ impl Enum {
     }
 
     pub fn ty<'db>(self, db: &'db dyn HirDatabase) -> Type<'db> {
-        Type::from_def(db, self.id)
+        Type::from_adt(db, self.id)
     }
 
     /// The type of the enum variant bodies.
     pub fn variant_body_ty<'db>(self, db: &'db dyn HirDatabase) -> Type<'db> {
         let interner = DbInterner::new_no_crate(db);
         Type::no_params(
-            Type::builtin_type_crate(db),
+            self.krate(db).id,
             match EnumSignature::variant_body_type(db, self.id) {
                 layout::IntegerType::Pointer(sign) => match sign {
                     true => Ty::new_int(interner, rustc_type_ir::IntTy::Isize),
@@ -1111,7 +1111,7 @@ impl EnumVariant {
     }
 
     pub fn constructor_ty(self, db: &dyn HirDatabase) -> Type<'_> {
-        Type::from_value_def(db, self.id)
+        Type::from_value_def(db, self.id, self.krate(db))
     }
 
     pub fn name(self, db: &dyn HirDatabase) -> Name {
@@ -1207,7 +1207,7 @@ impl Adt {
     /// general set of completions, but will not look very nice when printed.
     pub fn ty(self, db: &dyn HirDatabase) -> Type<'_> {
         let id = AdtId::from(self);
-        Type::from_def(db, id)
+        Type::from_adt(db, id)
     }
 
     pub fn module(self, db: &dyn HirDatabase) -> Module {
@@ -1533,13 +1533,13 @@ impl Function {
 
     pub fn ty(self, db: &dyn HirDatabase) -> Type<'_> {
         match self.id {
-            AnyFunctionId::FunctionId(id) => Type::from_value_def(db, id),
+            AnyFunctionId::FunctionId(id) => Type::from_value_def(db, id, self.krate(db)),
             AnyFunctionId::BuiltinDeriveImplMethod { method, impl_ } => {
                 // Get the type for the trait function, as we can't get the type for the impl function
                 // because it has not `CallableDefId`.
                 // FIXME: This does not account for replacing `Self`. Do we really need that?
                 let Some(trait_method) = method.trait_method(db, impl_) else {
-                    return Type::unknown(db);
+                    return Type::unknown(db, self.krate(db));
                 };
                 Function::from(trait_method).ty(db)
             }
@@ -1560,7 +1560,7 @@ impl Function {
                 // because it has not `CallableDefId`.
                 // FIXME: This does not account for replacing `Self`. Do we really need that?
                 let Some(trait_method) = method.trait_method(db, impl_) else {
-                    return Type::unknown(db);
+                    return Type::unknown(db, self.krate(db));
                 };
                 Function::from(trait_method).fn_ptr_type(db)
             }
@@ -2116,7 +2116,7 @@ impl Const {
     }
 
     pub fn ty(self, db: &dyn HirDatabase) -> Type<'_> {
-        Type::from_value_def(db, self.id)
+        Type::from_value_def(db, self.id, self.krate(db))
     }
 
     pub fn has_body(self, db: &dyn HirDatabase) -> bool {
@@ -2194,7 +2194,7 @@ impl Static {
     }
 
     pub fn ty(self, db: &dyn HirDatabase) -> Type<'_> {
-        Type::from_value_def(db, self.id)
+        Type::from_value_def(db, self.id, self.krate(db))
     }
 
     pub fn extern_block(self, db: &dyn HirDatabase) -> Option<ExternBlock> {
@@ -2385,7 +2385,7 @@ impl TypeAlias {
     }
 
     pub fn ty(self, db: &dyn HirDatabase) -> Type<'_> {
-        Type::from_def(db, self.id)
+        Type::from_alias(db, self.id)
     }
 
     pub fn name(self, db: &dyn HirDatabase) -> Name {
@@ -2444,9 +2444,9 @@ impl BuiltinType {
         BuiltinType { inner: hir_def::builtin_type::BuiltinType::Bool }
     }
 
-    pub fn ty<'db>(self, db: &'db dyn HirDatabase) -> Type<'db> {
+    pub fn ty<'db>(self, db: &'db dyn HirDatabase, krate: Crate) -> Type<'db> {
         let interner = DbInterner::new_no_crate(db);
-        Type::no_params(Type::builtin_type_crate(db), Ty::from_builtin_type(interner, self.inner))
+        Type::no_params(krate.id, Ty::from_builtin_type(interner, self.inner))
     }
 
     pub fn name(self) -> Name {
@@ -3869,16 +3869,14 @@ impl Impl {
         ) else {
             return Vec::new();
         };
+        let krate = ty.krate(db);
         let mut extend_with_impls = |impls: Either<&[ImplId], &[BuiltinDeriveImplId]>| match impls {
             Either::Left(impls) => result.extend(impls.iter().copied().map(Impl::from)),
             Either::Right(impls) => result.extend(impls.iter().copied().map(Impl::from)),
         };
-        method_resolution::with_incoherent_inherent_impls(
-            db,
-            ty.krate(db),
-            &simplified_ty,
-            |impls| extend_with_impls(Either::Left(impls)),
-        );
+        method_resolution::with_incoherent_inherent_impls(db, krate, &simplified_ty, |impls| {
+            extend_with_impls(Either::Left(impls))
+        });
         if let Some(module) = method_resolution::simplified_type_module(db, &simplified_ty) {
             InherentImpls::for_each_crate_and_block(
                 db,
@@ -4466,7 +4464,9 @@ impl TypeOwnerId {
         };
         let rebase_into_def = match rebase_into {
             TypeOwnerId::GenericDefId(def) => def,
-            TypeOwnerId::BuiltinDeriveImplId(_) | TypeOwnerId::NoParams(_) => return false,
+            TypeOwnerId::BuiltinDeriveImplId(_) | TypeOwnerId::NoParams(_) => {
+                return false;
+            }
         };
         let rebase_into_parent = match rebase_into_def {
             GenericDefId::ConstId(def) => def.loc(db).container,
@@ -4524,26 +4524,27 @@ impl<'db> Type<'db> {
         Type { owner: TypeOwnerId::NoParams(krate), ty: EarlyBinder::bind(ty) }
     }
 
-    fn builtin_type_crate(db: &'db dyn HirDatabase) -> base_db::Crate {
-        // It doesn't really matter.
-        all_crates(db)[0]
-    }
-
-    fn from_def(db: &'db dyn HirDatabase, def: impl Into<TyDefId>) -> Self {
+    fn from_adt(db: &'db dyn HirDatabase, def: impl Into<AdtId>) -> Self {
         let def = def.into();
-        let ty = db.ty(def);
-        let owner = match def {
-            TyDefId::AdtId(it) => TypeOwnerId::GenericDefId(GenericDefId::AdtId(it)),
-            TyDefId::TypeAliasId(it) => TypeOwnerId::GenericDefId(GenericDefId::TypeAliasId(it)),
-            TyDefId::BuiltinType(_) => TypeOwnerId::NoParams(Self::builtin_type_crate(db)),
-        };
+        let ty = db.ty(TyDefId::AdtId(def));
+        let owner = TypeOwnerId::GenericDefId(GenericDefId::AdtId(def));
         Type { owner, ty }
     }
 
-    fn from_value_def(db: &'db dyn HirDatabase, def: impl Into<ValueTyDefId>) -> Self {
+    fn from_alias(db: &'db dyn HirDatabase, def: TypeAliasId) -> Self {
+        let ty = db.ty(TyDefId::TypeAliasId(def));
+        let owner = TypeOwnerId::GenericDefId(GenericDefId::TypeAliasId(def));
+        Type { owner, ty }
+    }
+
+    fn from_value_def(
+        db: &'db dyn HirDatabase,
+        def: impl Into<ValueTyDefId>,
+        krate: Crate,
+    ) -> Self {
         let def = def.into();
         let Some(ty) = db.value_ty(def) else {
-            return Type::unknown(db);
+            return Type::unknown(db, krate);
         };
         let def = match def {
             ValueTyDefId::ConstId(it) => GenericDefId::ConstId(it),
@@ -4571,7 +4572,8 @@ impl<'db> Type<'db> {
             }
             TypeOwnerId::NoParams(_) => GenericArgs::empty(),
         };
-        Type::no_params(krate, self.ty.instantiate(interner, args).skip_norm_wip())
+        let ty = self.ty.instantiate(interner, args).skip_norm_wip();
+        Type::no_params(krate, ty)
     }
 
     // FIXME: Find some way with const params, maybe even lifetimes?
@@ -4582,9 +4584,11 @@ impl<'db> Type<'db> {
     ) -> Type<'db> {
         let interner = DbInterner::new_no_crate(db);
         let (args, owner) = match self.owner {
-            TypeOwnerId::GenericDefId(def) => generic_args_from_tys(interner, def.into(), args),
+            TypeOwnerId::GenericDefId(def) => {
+                generic_args_from_tys(interner, def.into(), args, HasModule::krate(&def, db))
+            }
             TypeOwnerId::BuiltinDeriveImplId(def) => {
-                generic_args_from_tys(interner, def.into(), args)
+                generic_args_from_tys(interner, def.into(), args, HasModule::krate(&def, db))
             }
             TypeOwnerId::NoParams(krate) => (GenericArgs::empty(), TypeOwnerId::NoParams(krate)),
         };
@@ -4662,9 +4666,9 @@ impl<'db> Type<'db> {
             .unwrap_or_else(|| self.instantiate_with_errors(db))
     }
 
-    pub fn unknown(db: &'db dyn HirDatabase) -> Self {
+    pub fn unknown(db: &'db dyn HirDatabase, krate: Crate) -> Self {
         let interner = DbInterner::new_no_crate(db);
-        Type::no_params(Self::builtin_type_crate(db), Ty::new_error(interner, ErrorGuaranteed))
+        Type::no_params(krate.id, Ty::new_error(interner, ErrorGuaranteed))
     }
 
     pub fn new_slice(db: &'db dyn HirDatabase, ty: Self) -> Self {
@@ -4675,6 +4679,7 @@ impl<'db> Type<'db> {
     pub fn new_tuple(
         db: &'db dyn HirDatabase,
         tys: impl IntoIterator<Item: Borrow<Type<'db>>>,
+        krate: Crate,
     ) -> Self {
         let interner = DbInterner::new_no_crate(db);
         let mut owner = None::<TypeOwnerId>;
@@ -4691,14 +4696,13 @@ impl<'db> Type<'db> {
                 ty.ty.skip_binder()
             }),
         ));
-        let owner =
-            owner.unwrap_or_else(|| TypeOwnerId::NoParams(Self::builtin_type_crate(interner.db())));
+        let owner = owner.unwrap_or(TypeOwnerId::NoParams(krate.id));
         Type { owner, ty }
     }
 
-    pub fn new_unit(db: &'db dyn HirDatabase) -> Self {
+    pub fn new_unit(db: &'db dyn HirDatabase, krate: Crate) -> Self {
         let interner = DbInterner::new_no_crate(db);
-        Type::no_params(Self::builtin_type_crate(db), Ty::new_unit(interner))
+        Type::no_params(krate.id, Ty::new_unit(interner))
     }
 
     pub fn is_unit(&self) -> bool {
@@ -5007,8 +5011,12 @@ impl<'db> Type<'db> {
     pub fn impls_trait(&self, db: &'db dyn HirDatabase, trait_: Trait, args: &[Type<'db>]) -> bool {
         let env = self.param_env(db);
         let interner = DbInterner::new_no_crate(db);
-        let (args, _owner) =
-            generic_args_from_tys(interner, trait_.id.into(), iter::once(self).chain(args));
+        let (args, _owner) = generic_args_from_tys(
+            interner,
+            trait_.id.into(),
+            iter::once(self).chain(args),
+            env.krate,
+        );
         traits::implements_trait_unique_with_args(db, env, trait_.id, args)
     }
 
@@ -5031,7 +5039,8 @@ impl<'db> Type<'db> {
         trait_: Trait,
         args: &[Type<'db>],
     ) -> bool {
-        let env = ParamEnvAndCrate { param_env: ParamEnv::empty(), krate: self.krate(db) };
+        let krate = self.krate(db);
+        let env = ParamEnvAndCrate { param_env: ParamEnv::empty(), krate };
         traits::implements_trait_unique_with_infcx(db, env, trait_.id, &mut |infcx| {
             let mut args = Self::instantiate_many_with_infer(iter::once(self).chain(args), infcx);
             GenericArgs::for_item(infcx.interner, trait_.id.into(), |_, param, _, _| {
@@ -5054,8 +5063,12 @@ impl<'db> Type<'db> {
     ) -> Option<Type<'db>> {
         let env = self.param_env(db);
         let interner = DbInterner::new_with(db, env.krate);
-        let (args, owner) =
-            generic_args_from_tys(interner, alias.id.into(), iter::once(self).chain(args));
+        let (args, owner) = generic_args_from_tys(
+            interner,
+            alias.id.into(),
+            iter::once(self).chain(args),
+            env.krate,
+        );
         // FIXME: We don't handle GATs yet.
         let projection = Ty::new_alias(
             interner,
@@ -5435,7 +5448,7 @@ impl<'db> Type<'db> {
         resolver: &Resolver<'db>,
         traits_in_scope: &FxHashSet<TraitId>,
         f: impl FnOnce(&MethodResolutionContext<'_, 'db>) -> R,
-    ) -> R {
+    ) {
         let module = resolver.module();
         let interner = DbInterner::new_with(db, module.krate(db));
         // Most IDE operations want to operate in PostAnalysis mode, revealing opaques. This makes
@@ -5460,7 +5473,7 @@ impl<'db> Type<'db> {
             call_span: hir_ide::Span::Dummy,
             receiver_span: hir_ide::Span::Dummy,
         };
-        f(&ctx)
+        f(&ctx);
     }
 
     /// Allows you to treat inherent and non-inherent methods differently.
@@ -5543,7 +5556,7 @@ impl<'db> Type<'db> {
                     );
                 }
             }
-        })
+        });
     }
 
     #[tracing::instrument(skip_all, fields(name = ?name))]
@@ -5639,7 +5652,7 @@ impl<'db> Type<'db> {
                     );
                 }
             }
-        })
+        });
     }
 
     pub fn as_adt(&self) -> Option<Adt> {
@@ -6596,6 +6609,7 @@ fn generic_args_from_tys<'db>(
     interner: DbInterner<'db>,
     def_id: SolverDefId<'db>,
     args: impl IntoIterator<Item: Borrow<Type<'db>>>,
+    krate: base_db::Crate,
 ) -> (GenericArgs<'db>, TypeOwnerId) {
     let mut owner = None::<TypeOwnerId>;
     let mut args = args.into_iter();
@@ -6615,8 +6629,7 @@ fn generic_args_from_tys<'db>(
             next_solver::GenericArg::error_from_id(interner, id)
         }
     });
-    let owner =
-        owner.unwrap_or_else(|| TypeOwnerId::NoParams(Type::builtin_type_crate(interner.db())));
+    let owner = owner.unwrap_or(TypeOwnerId::NoParams(krate));
     (args, owner)
 }
 
