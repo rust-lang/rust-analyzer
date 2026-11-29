@@ -210,6 +210,9 @@ pub(crate) fn resolve_annotation(
             let goto_implementation_config = GotoImplementationConfig {
                 filter_adjacent_derive_implementations: config
                     .filter_adjacent_derive_implementations,
+                // Do not include references, because we only create annotations for definitions - but if we resolve references as well,
+                // we can get confused with macros that expand to both definitions and references.
+                definitions_only: true,
             };
             *data =
                 goto_implementation(db, &goto_implementation_config, pos).map(|range| range.info);
@@ -1080,6 +1083,101 @@ fn bar() { foo() }
             &AnnotationConfig {
                 references_exclude_tests: true,
                 annotate_runnables: false,
+                ..DEFAULT_CONFIG
+            },
+        );
+    }
+
+    #[test]
+    fn macro_call_does_not_include_fns() {
+        check_with_config(
+            r#"
+trait Trait {
+    fn foo() {}
+}
+
+impl Trait for () {
+    fn foo() {}
+}
+
+macro_rules! m {
+    ($name:ident) => {
+        struct $name;
+        impl Trait for $name {
+            fn foo() {}
+        }
+    };
+}
+
+m!(Foo);
+        "#,
+            expect![[r#"
+                [
+                    Annotation {
+                        range: 6..11,
+                        kind: HasImpls {
+                            pos: FilePositionWrapper {
+                                file_id: FileId(
+                                    0,
+                                ),
+                                offset: 6,
+                            },
+                            data: Some(
+                                [
+                                    NavigationTarget {
+                                        file_id: FileId(
+                                            0,
+                                        ),
+                                        full_range: 33..70,
+                                        focus_range: 48..50,
+                                        name: "impl",
+                                        kind: Impl,
+                                    },
+                                    NavigationTarget {
+                                        file_id: FileId(
+                                            0,
+                                        ),
+                                        full_range: 209..217,
+                                        focus_range: 212..215,
+                                        name: "impl",
+                                        kind: Impl,
+                                    },
+                                ],
+                            ),
+                        },
+                    },
+                    Annotation {
+                        range: 212..215,
+                        kind: HasImpls {
+                            pos: FilePositionWrapper {
+                                file_id: FileId(
+                                    0,
+                                ),
+                                offset: 212,
+                            },
+                            data: Some(
+                                [
+                                    NavigationTarget {
+                                        file_id: FileId(
+                                            0,
+                                        ),
+                                        full_range: 209..217,
+                                        focus_range: 212..215,
+                                        name: "impl",
+                                        kind: Impl,
+                                    },
+                                ],
+                            ),
+                        },
+                    },
+                ]
+            "#]],
+            &AnnotationConfig {
+                annotate_impls: true,
+                annotate_runnables: false,
+                annotate_references: false,
+                annotate_method_references: false,
+                annotate_enum_variant_references: false,
                 ..DEFAULT_CONFIG
             },
         );
