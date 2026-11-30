@@ -831,7 +831,7 @@ impl<'db> SemanticsImpl<'db> {
                     let source_analyzer = self.analyze(format_args.syntax())?;
                     let format_args = self.wrap_node_infile(format_args);
                     let res = source_analyzer
-                        .as_format_args_parts(self.db, format_args.as_ref())?
+                        .as_format_args_parts(format_args.as_ref())?
                         .map(|(range, res)| (range + string_start, res.map(Either::Left)))
                         .collect();
                     Some(res)
@@ -936,7 +936,7 @@ impl<'db> SemanticsImpl<'db> {
             let source_analyzer =
                 self.analyze_impl(InFile::new(file_id, format_args.syntax()), None)?;
             source_analyzer
-                .resolve_offset_in_format_args(self.db, InFile::new(file_id, &format_args), offset)
+                .resolve_offset_in_format_args(InFile::new(file_id, &format_args), offset)
                 .map(|(range, res)| (range, res.map(Either::Left)))
         } else {
             let asm = ast::AsmExpr::cast(parent)?;
@@ -1707,7 +1707,7 @@ impl<'db> SemanticsImpl<'db> {
 
     pub fn resolve_type(&self, ty: &ast::Type) -> Option<Type<'db>> {
         let analyze = self.analyze(ty.syntax())?;
-        analyze.type_of_type(self.db, ty)
+        analyze.type_of_type(ty)
     }
 
     pub fn resolve_trait(&self, path: &ast::Path) -> Option<Trait> {
@@ -1732,7 +1732,7 @@ impl<'db> SemanticsImpl<'db> {
 
         let analyzer = self.analyze(expr.syntax())?;
 
-        let (mut source_ty, _) = analyzer.type_of_expr(self.db, expr)?;
+        let (mut source_ty, _) = analyzer.type_of_expr(expr)?;
 
         analyzer.expr_adjustments(expr).map(|it| {
             it.iter()
@@ -1765,18 +1765,18 @@ impl<'db> SemanticsImpl<'db> {
     }
 
     pub fn expr_is_diverging(&self, expr: &ast::Expr) -> bool {
-        (|| self.analyze(expr.syntax())?.expr_is_diverging(self.db, expr))().unwrap_or(false)
+        (|| self.analyze(expr.syntax())?.expr_is_diverging(expr))().unwrap_or(false)
     }
 
     pub fn type_of_expr(&self, expr: &ast::Expr) -> Option<TypeInfo<'db>> {
         self.analyze(expr.syntax())?
-            .type_of_expr(self.db, expr)
+            .type_of_expr(expr)
             .map(|(ty, coerced)| TypeInfo { original: ty, adjusted: coerced })
     }
 
     pub fn type_of_pat(&self, pat: &ast::Pat) -> Option<TypeInfo<'db>> {
         self.analyze(pat.syntax())?
-            .type_of_pat(self.db, pat)
+            .type_of_pat(pat)
             .map(|(ty, coerced)| TypeInfo { original: ty, adjusted: coerced })
     }
 
@@ -1784,29 +1784,27 @@ impl<'db> SemanticsImpl<'db> {
     /// `let ref x @ Some(_) = None` the result of `type_of_pat` is `Option<T>` but the result
     /// of this function is `&mut Option<T>`
     pub fn type_of_binding_in_pat(&self, pat: &ast::IdentPat) -> Option<Type<'db>> {
-        self.analyze(pat.syntax())?.type_of_binding_in_pat(self.db, pat)
+        self.analyze(pat.syntax())?.type_of_binding_in_pat(pat)
     }
 
     pub fn type_of_self(&self, param: &ast::SelfParam) -> Option<Type<'db>> {
-        self.analyze(param.syntax())?.type_of_self(self.db, param)
+        self.analyze(param.syntax())?.type_of_self(param)
     }
 
     pub fn pattern_adjustments(&self, pat: &ast::Pat) -> SmallVec<[Type<'db>; 1]> {
-        self.analyze(pat.syntax())
-            .and_then(|it| it.pattern_adjustments(self.db, pat))
-            .unwrap_or_default()
+        self.analyze(pat.syntax()).and_then(|it| it.pattern_adjustments(pat)).unwrap_or_default()
     }
 
     pub fn binding_mode_of_pat(&self, pat: &ast::IdentPat) -> Option<BindingMode> {
-        self.analyze(pat.syntax())?.binding_mode_of_pat(self.db, pat)
+        self.analyze(pat.syntax())?.binding_mode_of_pat(pat)
     }
 
     pub fn resolve_expr_as_callable(&self, call: &ast::Expr) -> Option<Callable<'db>> {
-        self.analyze(call.syntax())?.resolve_expr_as_callable(self.db, call)
+        self.analyze(call.syntax())?.resolve_expr_as_callable(call)
     }
 
     pub fn resolve_method_call(&self, call: &ast::MethodCallExpr) -> Option<Function> {
-        self.analyze(call.syntax())?.resolve_method_call(self.db, call)
+        self.analyze(call.syntax())?.resolve_method_call(call)
     }
 
     /// Attempts to resolve this call expression as a method call falling back to resolving it as a field.
@@ -1814,7 +1812,7 @@ impl<'db> SemanticsImpl<'db> {
         &self,
         call: &ast::MethodCallExpr,
     ) -> Option<(Either<Function, Field>, Option<GenericSubstitution<'db>>)> {
-        self.analyze(call.syntax())?.resolve_method_call_fallback(self.db, call)
+        self.analyze(call.syntax())?.resolve_method_call_fallback(call)
     }
 
     /// Env is used to derive the trait environment
@@ -1847,31 +1845,31 @@ impl<'db> SemanticsImpl<'db> {
     }
 
     fn resolve_range_pat(&self, range_pat: &ast::RangePat) -> Option<StructId> {
-        self.analyze(range_pat.syntax())?.resolve_range_pat(self.db, range_pat)
+        self.analyze(range_pat.syntax())?.resolve_range_pat(range_pat)
     }
 
     fn resolve_range_expr(&self, range_expr: &ast::RangeExpr) -> Option<StructId> {
-        self.analyze(range_expr.syntax())?.resolve_range_expr(self.db, range_expr)
+        self.analyze(range_expr.syntax())?.resolve_range_expr(range_expr)
     }
 
     fn resolve_await_to_poll(&self, await_expr: &ast::AwaitExpr) -> Option<Function> {
-        self.analyze(await_expr.syntax())?.resolve_await_to_poll(self.db, await_expr)
+        self.analyze(await_expr.syntax())?.resolve_await_to_poll(await_expr)
     }
 
     fn resolve_prefix_expr(&self, prefix_expr: &ast::PrefixExpr) -> Option<Function> {
-        self.analyze(prefix_expr.syntax())?.resolve_prefix_expr(self.db, prefix_expr)
+        self.analyze(prefix_expr.syntax())?.resolve_prefix_expr(prefix_expr)
     }
 
     fn resolve_index_expr(&self, index_expr: &ast::IndexExpr) -> Option<Function> {
-        self.analyze(index_expr.syntax())?.resolve_index_expr(self.db, index_expr)
+        self.analyze(index_expr.syntax())?.resolve_index_expr(index_expr)
     }
 
     fn resolve_bin_expr(&self, bin_expr: &ast::BinExpr) -> Option<Function> {
-        self.analyze(bin_expr.syntax())?.resolve_bin_expr(self.db, bin_expr)
+        self.analyze(bin_expr.syntax())?.resolve_bin_expr(bin_expr)
     }
 
     fn resolve_try_expr(&self, try_expr: &ast::TryExpr) -> Option<Function> {
-        self.analyze(try_expr.syntax())?.resolve_try_expr(self.db, try_expr)
+        self.analyze(try_expr.syntax())?.resolve_try_expr(try_expr)
     }
 
     /// The type that the associated `try` block, closure or function expects.
@@ -1902,7 +1900,7 @@ impl<'db> SemanticsImpl<'db> {
         &self,
         call: &ast::MethodCallExpr,
     ) -> Option<Callable<'db>> {
-        self.analyze(call.syntax())?.resolve_method_call_as_callable(self.db, call)
+        self.analyze(call.syntax())?.resolve_method_call_as_callable(call)
     }
 
     pub fn resolve_field(&self, field: &ast::FieldExpr) -> Option<Either<Field, TupleField<'db>>> {
@@ -1914,7 +1912,7 @@ impl<'db> SemanticsImpl<'db> {
         field: &ast::FieldExpr,
     ) -> Option<(Either<Either<Field, TupleField<'db>>, Function>, Option<GenericSubstitution<'db>>)>
     {
-        self.analyze(field.syntax())?.resolve_field_fallback(self.db, field)
+        self.analyze(field.syntax())?.resolve_field_fallback(field)
     }
 
     pub fn resolve_record_field(
@@ -1929,7 +1927,7 @@ impl<'db> SemanticsImpl<'db> {
         &self,
         field: &ast::RecordExprField,
     ) -> Option<(Field, Option<Local<'db>>, Type<'db>, GenericSubstitution<'db>)> {
-        self.analyze(field.syntax())?.resolve_record_field(self.db, field)
+        self.analyze(field.syntax())?.resolve_record_field(field)
     }
 
     pub fn resolve_record_pat_field(
@@ -1943,7 +1941,7 @@ impl<'db> SemanticsImpl<'db> {
         &self,
         field: &ast::RecordPatField,
     ) -> Option<(Field, Type<'db>, GenericSubstitution<'db>)> {
-        self.analyze(field.syntax())?.resolve_record_pat_field(self.db, field)
+        self.analyze(field.syntax())?.resolve_record_pat_field(field)
     }
 
     // FIXME: Remove this from https://github.com/rust-lang/rust-analyzer/pull/22449#discussion_r3299763452
@@ -1951,8 +1949,7 @@ impl<'db> SemanticsImpl<'db> {
         &self,
         tuple_struct_pat: &ast::TupleStructPat,
     ) -> Option<Vec<(Field, Type<'db>)>> {
-        self.analyze(tuple_struct_pat.syntax())?
-            .resolve_tuple_struct_pat_fields(self.db, tuple_struct_pat)
+        self.analyze(tuple_struct_pat.syntax())?.resolve_tuple_struct_pat_fields(tuple_struct_pat)
     }
 
     // FIXME: Replace this with `resolve_macro_call2`
@@ -2025,7 +2022,7 @@ impl<'db> SemanticsImpl<'db> {
         let Some(sa) = self.analyze(macro_call.syntax()) else { return false };
         let macro_call = self.find_file(macro_call.syntax()).with_value(macro_call);
         match macro_call.map(|it| it.syntax().parent().and_then(ast::MacroExpr::cast)).transpose() {
-            Some(it) => sa.is_unsafe_macro_call_expr(self.db, it.as_ref()),
+            Some(it) => sa.is_unsafe_macro_call_expr(it.as_ref()),
             None => false,
         }
     }
@@ -2044,14 +2041,14 @@ impl<'db> SemanticsImpl<'db> {
     }
 
     pub fn resolve_path_per_ns(&self, path: &ast::Path) -> Option<PathResolutionPerNs<'db>> {
-        self.analyze(path.syntax())?.resolve_hir_path_per_ns(self.db, path)
+        self.analyze(path.syntax())?.resolve_hir_path_per_ns(path)
     }
 
     pub fn resolve_path_with_subst(
         &self,
         path: &ast::Path,
     ) -> Option<(PathResolution<'db>, Option<GenericSubstitution<'db>>)> {
-        self.analyze(path.syntax())?.resolve_path(self.db, path)
+        self.analyze(path.syntax())?.resolve_path(path)
     }
 
     pub fn resolve_use_type_arg(&self, name: &ast::NameRef) -> Option<TypeParam> {
@@ -2062,7 +2059,7 @@ impl<'db> SemanticsImpl<'db> {
         &self,
         name_ref: &ast::NameRef,
     ) -> Option<(Either<EnumVariant, Field>, GenericSubstitution<'db>)> {
-        self.analyze(name_ref.syntax())?.resolve_offset_of_field(self.db, name_ref)
+        self.analyze(name_ref.syntax())?.resolve_offset_of_field(name_ref)
     }
 
     pub fn resolve_mod_path(
@@ -2080,7 +2077,7 @@ impl<'db> SemanticsImpl<'db> {
     }
 
     pub fn resolve_bind_pat_to_const(&self, pat: &ast::IdentPat) -> Option<ModuleDef> {
-        self.analyze(pat.syntax())?.resolve_bind_pat_to_const(self.db, pat)
+        self.analyze(pat.syntax())?.resolve_bind_pat_to_const(pat)
     }
 
     pub fn record_literal_missing_fields(
@@ -2088,7 +2085,7 @@ impl<'db> SemanticsImpl<'db> {
         literal: &ast::RecordExpr,
     ) -> Vec<(Field, Type<'db>)> {
         self.analyze(literal.syntax())
-            .and_then(|it| it.record_literal_missing_fields(self.db, literal))
+            .and_then(|it| it.record_literal_missing_fields(literal))
             .unwrap_or_default()
     }
 
@@ -2097,7 +2094,7 @@ impl<'db> SemanticsImpl<'db> {
         literal: &ast::RecordExpr,
     ) -> Vec<(Field, Type<'db>)> {
         self.analyze(literal.syntax())
-            .and_then(|it| it.record_literal_matched_fields(self.db, literal))
+            .and_then(|it| it.record_literal_matched_fields(literal))
             .unwrap_or_default()
     }
 
@@ -2106,7 +2103,7 @@ impl<'db> SemanticsImpl<'db> {
         pattern: &ast::RecordPat,
     ) -> Vec<(Field, Type<'db>)> {
         self.analyze(pattern.syntax())
-            .and_then(|it| it.record_pattern_missing_fields(self.db, pattern))
+            .and_then(|it| it.record_pattern_missing_fields(pattern))
             .unwrap_or_default()
     }
 
@@ -2115,7 +2112,7 @@ impl<'db> SemanticsImpl<'db> {
         pattern: &ast::RecordPat,
     ) -> Vec<(Field, Type<'db>)> {
         self.analyze(pattern.syntax())
-            .and_then(|it| it.record_pattern_matched_fields(self.db, pattern))
+            .and_then(|it| it.record_pattern_matched_fields(pattern))
             .unwrap_or_default()
     }
 
@@ -2528,7 +2525,7 @@ impl<'db> SemanticsImpl<'db> {
                 "predicate evaluation is only supported in files that belong to a crate",
             );
         };
-        analyzer.evaluate_where_clause(self.db, where_clause)
+        analyzer.evaluate_where_clause(where_clause)
     }
 
     pub fn get_failed_obligations(&self, token: SyntaxToken) -> Option<String> {
