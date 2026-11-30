@@ -4,8 +4,8 @@ use std::{convert::Infallible, ops::ControlFlow};
 
 use hir::{
     AsAssocItem, AssocItem, AssocItemContainer, Complete, Crate, FindPathConfig, HasCrate,
-    ItemInNs, ModPath, Module, ModuleDef, Name, PathResolution, PrefixKind, ScopeDef, Semantics,
-    SemanticsScope, Trait, Type,
+    ItemInNs, ModPath, Module, ModuleDef, Name, PathResolution, PathResolutionPerNs, PrefixKind,
+    ScopeDef, Semantics, SemanticsScope, Trait, Type,
 };
 use itertools::Itertools;
 use parser::SyntaxKind;
@@ -159,6 +159,123 @@ impl PathDefinitionKinds {
             result.type_namespace = true;
         }
         result
+    }
+
+    fn deduce_from_path_if_unresolved(
+        sema: &Semantics<'_, RootDatabase>,
+        path: &ast::Path,
+    ) -> Option<Self> {
+        let mut definition_kinds = Self::deduce_from_path(path, true);
+        let Some(parent) = path.syntax().parent() else {
+            return sema.resolve_path(path).is_none().then_some(definition_kinds);
+        };
+        let is_bang_macro =
+            |res| matches!(res, PathResolution::Def(ModuleDef::Macro(m)) if m.is_fn_like(sema.db));
+        if parent.kind() == SyntaxKind::MACRO_CALL {
+            let macro_call = ast::MacroCall::cast(parent).unwrap();
+            if sema.resolve_macro_call(&macro_call).is_some()
+                || sema
+                    .resolve_path_per_ns(path)
+                    .and_then(|res| res.macro_ns)
+                    .is_some_and(is_bang_macro)
+            {
+                return None;
+            }
+            return Some(definition_kinds);
+        }
+
+        let Some(resolved) = sema.resolve_path(path) else {
+            return Some(definition_kinds);
+        };
+
+        // Qualifiers, visibilities, attributes/derives, and use trees are already resolved
+        // in their appropriate namespace by `sema.resolve_path` (which also handles
+        // `BuiltinAttr`, `DeriveHelper`, `ToolModule`, and `MacroSubNs::Attr`).
+        if !matches!(
+            parent.kind(),
+            SyntaxKind::PATH_TYPE
+                | SyntaxKind::RECORD_EXPR
+                | SyntaxKind::RECORD_PAT
+                | SyntaxKind::TUPLE_STRUCT_PAT
+                | SyntaxKind::PATH_PAT
+                | SyntaxKind::ASM_SYM
+                | SyntaxKind::PATH_EXPR
+        ) {
+            return None;
+        }
+
+        let per_ns =
+            sema.resolve_path_per_ns(path).unwrap_or(PathResolutionPerNs::new(None, None, None));
+
+        match parent.kind() {
+            SyntaxKind::PATH_TYPE => {
+                if per_ns.type_ns.is_some() {
+                    return None;
+                }
+            }
+            SyntaxKind::RECORD_EXPR | SyntaxKind::RECORD_PAT => {
+                if matches!(resolved, PathResolution::Def(ModuleDef::EnumVariant(_)))
+                    || per_ns.type_ns.is_some()
+                {
+                    return None;
+                }
+            }
+            SyntaxKind::TUPLE_STRUCT_PAT => {
+                if matches!(resolved, PathResolution::Def(ModuleDef::EnumVariant(_)))
+                    || per_ns.value_ns.is_some()
+                    || matches!(
+                        per_ns.type_ns,
+                        Some(
+                            PathResolution::Def(ModuleDef::TypeAlias(_))
+                                | PathResolution::SelfType(_)
+                        )
+                    )
+                {
+                    return None;
+                }
+            }
+            SyntaxKind::PATH_PAT => {
+                if matches!(
+                    resolved,
+                    PathResolution::Def(
+                        ModuleDef::Const(_) | ModuleDef::Function(_) | ModuleDef::EnumVariant(_)
+                    )
+                ) || per_ns.value_ns.is_some()
+                {
+                    return None;
+                }
+            }
+            SyntaxKind::ASM_SYM => {
+                if per_ns.value_ns.is_some() {
+                    return None;
+                }
+            }
+            SyntaxKind::PATH_EXPR => {
+                if matches!(
+                    resolved,
+                    PathResolution::Local(_)
+                        | PathResolution::ConstParam(_)
+                        | PathResolution::Def(
+                            ModuleDef::Function(_)
+                                | ModuleDef::Const(_)
+                                | ModuleDef::Static(_)
+                                | ModuleDef::EnumVariant(_)
+                        )
+                ) || per_ns.value_ns.is_some()
+                {
+                    return None;
+                }
+                if per_ns.type_ns.is_some() {
+                    definition_kinds.type_namespace = false;
+                }
+            }
+            _ => unreachable!(),
+        }
+
+        if per_ns.macro_ns.is_some_and(is_bang_macro) {
+            definition_kinds.bang_macros = false;
+        }
+        Some(definition_kinds)
     }
 }
 
@@ -975,15 +1092,13 @@ impl<'db> ImportCandidate<'db> {
     }
 
     fn for_regular_path(sema: &Semantics<'db, RootDatabase>, path: &ast::Path) -> Option<Self> {
-        if sema.resolve_path(path).is_some() {
-            return None;
-        }
+        let definition_kinds = PathDefinitionKinds::deduce_from_path_if_unresolved(sema, path)?;
         let after = std::iter::successors(path.parent_path(), |it| it.parent_path())
             .map(|seg| seg.segment()?.name_ref().map(|name| Name::new_root(name.text())))
             .collect::<Option<_>>()?;
         path_import_candidate(
             sema,
-            Some(path),
+            definition_kinds,
             path.qualifier(),
             NameToImport::exact_case_sensitive(path.segment()?.name_ref()?.to_string()),
             after,
@@ -991,18 +1106,23 @@ impl<'db> ImportCandidate<'db> {
     }
 
     fn for_name(sema: &Semantics<'db, RootDatabase>, name: &ast::Name) -> Option<Self> {
-        if sema
-            .scope(name.syntax())?
-            .speculative_resolve(&make::ext::ident_path(name.text()))
-            .is_some()
+        let mut definition_kinds = PathDefinitionKinds::PATH_PAT_KINDS;
+        if let Some(res) =
+            sema.scope(name.syntax())?.speculative_resolve(&make::ext::ident_path(name.text()))
         {
-            return None;
+            match res {
+                PathResolution::Def(ModuleDef::Macro(m)) if !m.is_fn_like(sema.db) => {}
+                PathResolution::Def(ModuleDef::Macro(_)) => {
+                    definition_kinds.bang_macros = false;
+                }
+                _ => return None,
+            }
         }
         Some(ImportCandidate::Path(PathImportCandidate {
             qualifier: vec![],
             name: NameToImport::exact_case_sensitive(name.to_string()),
             after: vec![],
-            definition_kinds: PathDefinitionKinds::PATH_PAT_KINDS,
+            definition_kinds,
         }))
     }
 
@@ -1012,21 +1132,27 @@ impl<'db> ImportCandidate<'db> {
         fuzzy_name: String,
         sema: &Semantics<'db, RootDatabase>,
     ) -> Option<Self> {
+        let definition_kinds = path.map_or(PathDefinitionKinds::ALL_ENABLED, |path| {
+            PathDefinitionKinds::deduce_from_path(path, false)
+        });
         // Assume a fuzzy match does not want the segments after. Because... I guess why not?
-        path_import_candidate(sema, path, qualifier, NameToImport::fuzzy(fuzzy_name), Vec::new())
+        path_import_candidate(
+            sema,
+            definition_kinds,
+            qualifier,
+            NameToImport::fuzzy(fuzzy_name),
+            Vec::new(),
+        )
     }
 }
 
 fn path_import_candidate<'db>(
     sema: &Semantics<'db, RootDatabase>,
-    path: Option<&ast::Path>,
+    definition_kinds: PathDefinitionKinds,
     qualifier: Option<ast::Path>,
     name: NameToImport,
     after: Vec<Name>,
 ) -> Option<ImportCandidate<'db>> {
-    let definition_kinds = path.map_or(PathDefinitionKinds::ALL_ENABLED, |path| {
-        PathDefinitionKinds::deduce_from_path(path, matches!(name, NameToImport::Exact(..)))
-    });
     Some(match qualifier {
         Some(qualifier) => match sema.resolve_path(&qualifier) {
             Some(PathResolution::Def(ModuleDef::BuiltinType(_))) | None => {

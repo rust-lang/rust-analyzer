@@ -2133,4 +2133,370 @@ m! {Instant}
 "#,
         );
     }
+
+    #[test]
+    fn trait_with_same_name_as_derive_macro() {
+        check_assist(
+            auto_import,
+            r#"
+//- minicore: fmt, derive
+struct Foo;
+impl Debug$0 for Foo {}
+"#,
+            r#"
+use core::fmt::Debug;
+
+struct Foo;
+impl Debug for Foo {}
+"#,
+        );
+    }
+
+    #[test]
+    fn type_with_same_name_as_value_or_bang_macro() {
+        check_assist(
+            auto_import,
+            r#"
+mod m {
+    pub trait Foo {}
+}
+fn Foo() {}
+struct Bar;
+impl Foo$0 for Bar {}
+"#,
+            r#"
+use m::Foo;
+
+mod m {
+    pub trait Foo {}
+}
+fn Foo() {}
+struct Bar;
+impl Foo for Bar {}
+"#,
+        );
+
+        check_assist(
+            auto_import,
+            r#"
+macro_rules! Foo {
+    () => {};
+}
+mod m {
+    pub trait Foo {}
+}
+struct Bar;
+impl Foo$0 for Bar {}
+"#,
+            r#"
+use m::Foo;
+
+macro_rules! Foo {
+    () => {};
+}
+mod m {
+    pub trait Foo {}
+}
+struct Bar;
+impl Foo for Bar {}
+"#,
+        );
+    }
+
+    #[test]
+    fn macro_call_with_same_name_as_other_ns() {
+        check_assist(
+            auto_import,
+            r#"
+//- /lib.rs crate:dep
+#[macro_export]
+macro_rules! foo {
+    () => {};
+}
+
+//- /main.rs crate:main deps:dep
+struct foo;
+fn main() {
+    foo$0!();
+}
+"#,
+            r#"use dep::foo;
+
+struct foo;
+fn main() {
+    foo!();
+}
+"#,
+        );
+
+        check_assist(
+            auto_import,
+            r#"
+//- /lib.rs crate:dep
+#[macro_export]
+macro_rules! foo {
+    () => {};
+}
+
+//- /main.rs crate:main deps:dep
+fn foo() {}
+fn main() {
+    foo$0!();
+}
+"#,
+            r#"use dep::foo;
+
+fn foo() {}
+fn main() {
+    foo!();
+}
+"#,
+        );
+
+        check_assist(
+            auto_import,
+            r#"
+//- minicore: derive
+//- /lib.rs crate:dep
+#[macro_export]
+macro_rules! Debug {
+    () => {};
+}
+
+//- /main.rs crate:main deps:dep
+fn main() {
+    Debug$0!();
+}
+"#,
+            r#"use dep::Debug;
+
+fn main() {
+    Debug!();
+}
+"#,
+        );
+    }
+
+    #[test]
+    fn not_applicable_for_imported_macro_with_same_name_as_type() {
+        check_assist_not_applicable(
+            auto_import,
+            r#"
+//- /dep1.rs crate:dep1
+#[macro_export]
+macro_rules! foo {
+    () => {};
+}
+
+//- /dep2.rs crate:dep2
+#[macro_export]
+macro_rules! foo {
+    () => {};
+}
+
+//- /main.rs crate:main deps:dep1,dep2
+use dep1::foo;
+struct foo;
+fn main() {
+    foo$0!();
+}
+"#,
+        );
+
+        check_assist_not_applicable(
+            auto_import,
+            r#"
+//- minicore: derive
+//- /dep1.rs crate:dep1
+#[macro_export]
+macro_rules! Debug {
+    () => {};
+}
+
+//- /dep2.rs crate:dep2
+#[macro_export]
+macro_rules! Debug {
+    () => {};
+}
+
+//- /main.rs crate:main deps:dep1,dep2
+use dep1::Debug;
+fn main() {
+    Debug$0!();
+}
+"#,
+        );
+    }
+
+    #[test]
+    fn derive_with_same_name_as_trait() {
+        check_assist(
+            auto_import,
+            r#"
+//- minicore: derive
+mod foo {
+    #[rustc_builtin_macro]
+    pub macro Copy {}
+}
+trait Copy {}
+#[derive(Copy$0)]
+struct Foo;
+"#,
+            r#"
+use foo::Copy;
+
+mod foo {
+    #[rustc_builtin_macro]
+    pub macro Copy {}
+}
+trait Copy {}
+#[derive(Copy)]
+struct Foo;
+"#,
+        );
+    }
+
+    #[test]
+    fn expr_and_pat_with_same_name_as_other_ns() {
+        check_assist(
+            auto_import,
+            r#"
+//- minicore: derive
+mod m {
+    pub fn Debug() {}
+}
+fn main() {
+    Debug$0();
+}
+"#,
+            r#"
+use m::Debug;
+
+mod m {
+    pub fn Debug() {}
+}
+fn main() {
+    Debug();
+}
+"#,
+        );
+
+        check_assist(
+            auto_import,
+            r#"
+mod m1 {
+    pub struct Foo {}
+}
+mod m2 {
+    pub fn Foo() {}
+}
+use m1::Foo;
+fn main() {
+    Foo$0();
+}
+"#,
+            r#"
+mod m1 {
+    pub struct Foo {}
+}
+mod m2 {
+    pub fn Foo() {}
+}
+use m1::Foo;
+use m2::Foo;
+fn main() {
+    Foo();
+}
+"#,
+        );
+
+        check_assist_not_applicable(
+            auto_import,
+            r#"
+mod m1 {
+    pub struct Foo {}
+}
+mod m2 {
+    pub struct Foo {}
+}
+use m1::Foo;
+fn main() {
+    Foo$0;
+}
+"#,
+        );
+
+        check_assist(
+            auto_import,
+            r#"
+//- minicore: derive
+mod m {
+    pub struct Debug {
+        pub x: i32,
+    }
+}
+fn main() {
+    let _ = Debug$0 { x: 1 };
+}
+"#,
+            r#"
+use m::Debug;
+
+mod m {
+    pub struct Debug {
+        pub x: i32,
+    }
+}
+fn main() {
+    let _ = Debug { x: 1 };
+}
+"#,
+        );
+
+        check_assist(
+            auto_import,
+            r#"
+//- minicore: derive
+mod m {
+    pub struct Debug(pub i32);
+}
+fn f(d: m::Debug) {
+    let Debug$0(_x) = d;
+}
+"#,
+            r#"
+use m::Debug;
+
+mod m {
+    pub struct Debug(pub i32);
+}
+fn f(d: m::Debug) {
+    let Debug(_x) = d;
+}
+"#,
+        );
+
+        check_assist(
+            auto_import,
+            r#"
+//- minicore: derive
+mod m {
+    pub struct Debug;
+}
+fn f(d: m::Debug) {
+    let Debug$0 = d;
+}
+"#,
+            r#"
+use m::Debug;
+
+mod m {
+    pub struct Debug;
+}
+fn f(d: m::Debug) {
+    let Debug = d;
+}
+"#,
+        );
+    }
 }

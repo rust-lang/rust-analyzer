@@ -1385,4 +1385,45 @@ use foo::Foo$0;
 ",
         );
     }
+
+    #[test]
+    fn trait_with_same_name_as_derive_macro() {
+        check_assist(
+            qualify_path,
+            r#"
+//- minicore: fmt, derive
+struct Foo;
+impl Debug$0 for Foo {}
+"#,
+            r#"
+struct Foo;
+impl core::fmt::Debug for Foo {}
+"#,
+        );
+    }
+
+    #[test]
+    fn macro_call_with_same_name_as_type() {
+        check_assist(
+            qualify_path,
+            r#"
+//- /lib.rs crate:dep
+#[macro_export]
+macro_rules! foo {
+    () => {};
+}
+
+//- /main.rs crate:main deps:dep
+struct foo;
+fn main() {
+    foo$0!();
+}
+"#,
+            r#"struct foo;
+fn main() {
+    dep::foo!();
+}
+"#,
+        );
+    }
 }
