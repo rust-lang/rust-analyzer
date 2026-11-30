@@ -8,7 +8,7 @@ use ide_db::text_edit::TextRange;
 use ide_db::{
     FxHashMap, RootDatabase,
     defs::Definition,
-    search::{ReferenceCategory, SearchScope},
+    search::{FileReferenceNode, ReferenceCategory, SearchScope},
 };
 use syntax::{
     AstNode,
@@ -101,14 +101,14 @@ pub(crate) fn remove_unused_imports(acc: &mut Assists, ctx: &AssistContext<'_, '
                         hir::ScopeDef::ModuleDef(d) => Some(Definition::from(*d)),
                         _ => None,
                     })
-                    .any(|d| used_once_in_scope(ctx, d, u.rename(), scope))
+                    .any(|d| used_once_in_scope(ctx, d, &u, use_module, u.rename(), scope))
                 {
                     Some(u)
                 } else {
                     None
                 }
             } else {
-                is_path_per_ns_unused_in_scope(ctx, &u, scope, &res).then_some(u)
+                is_path_per_ns_unused_in_scope(ctx, &u, use_module, scope, &res).then_some(u)
             }
         })
         .collect::<Vec<_>>();
@@ -139,25 +139,27 @@ pub(crate) fn remove_unused_imports(acc: &mut Assists, ctx: &AssistContext<'_, '
 fn is_path_per_ns_unused_in_scope(
     ctx: &AssistContext<'_, '_>,
     u: &ast::UseTree,
+    use_module: Module,
     scope: &[SearchScope],
     path: &PathResolutionPerNs<'_>,
 ) -> bool {
     if let Some(PathResolution::Def(ModuleDef::Trait(ref t))) = path.type_ns {
-        if is_trait_unused_in_scope(ctx, u, scope, t) {
+        if is_trait_unused_in_scope(ctx, u, use_module, scope, t) {
             let path = [path.value_ns, path.macro_ns];
-            is_path_unused_in_scope(ctx, u, scope, &path)
+            is_path_unused_in_scope(ctx, u, use_module, scope, &path)
         } else {
             false
         }
     } else {
         let path = [path.type_ns, path.value_ns, path.macro_ns];
-        is_path_unused_in_scope(ctx, u, scope, &path)
+        is_path_unused_in_scope(ctx, u, use_module, scope, &path)
     }
 }
 
 fn is_path_unused_in_scope(
     ctx: &AssistContext<'_, '_>,
     u: &ast::UseTree,
+    use_module: Module,
     scope: &[SearchScope],
     path: &[Option<PathResolution<'_>>],
 ) -> bool {
@@ -168,34 +170,125 @@ fn is_path_unused_in_scope(
             PathResolution::Def(d) => Some(Definition::from(d)),
             _ => None,
         })
-        .any(|def| used_once_in_scope(ctx, def, u.rename(), scope))
+        .any(|def| used_once_in_scope(ctx, def, u, use_module, u.rename(), scope))
 }
 
 fn is_trait_unused_in_scope(
     ctx: &AssistContext<'_, '_>,
     u: &ast::UseTree,
+    use_module: Module,
     scope: &[SearchScope],
     t: &hir::Trait,
 ) -> bool {
     !std::iter::once((Definition::Trait(*t), u.rename()))
         .chain(t.items(ctx.db()).into_iter().map(|item| (item.into(), None)))
-        .any(|(d, rename)| used_once_in_scope(ctx, d, rename, scope))
+        .any(|(d, rename)| used_once_in_scope(ctx, d, u, use_module, rename, scope))
 }
 
 fn used_once_in_scope<'db>(
     ctx: &AssistContext<'_, 'db>,
     def: Definition<'db>,
+    use_tree: &ast::UseTree,
+    use_module: Module,
     rename: Option<Rename>,
     scopes: &[SearchScope],
 ) -> bool {
-    scopes.iter().any(|scope| {
-        // The import itself is a use; we must skip that.
-        def.usages(&ctx.sema)
-            .set_included_categories(ReferenceCategory::IMPORT.complement())
-            .in_scope(scope)
-            .with_rename(rename.as_ref())
-            .at_least_one()
-    })
+    let mut found = false;
+    for scope in scopes {
+        def.usages(&ctx.sema).in_scope(scope).with_rename(rename.as_ref()).search(
+            &mut |_, reference| {
+                if !reference.category.contains(ReferenceCategory::IMPORT) {
+                    found = true;
+                    return true;
+                }
+                if let FileReferenceNode::NameRef(name_ref) = &reference.name
+                    && import_ref_uses_binding(ctx, name_ref, use_tree, use_module)
+                {
+                    found = true;
+                    return true;
+                }
+                false
+            },
+        );
+        if found {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns `true` if `name_ref` inside a `use` tree depends on a binding brought
+/// into `use_module` (e.g. `use IpAddr::V4;` inside a function relying on an outer
+/// `use std::net::IpAddr;`), rather than being part of `use_tree` itself or rooted
+/// in a different module.
+fn import_ref_uses_binding(
+    ctx: &AssistContext<'_, '_>,
+    name_ref: &ast::NameRef,
+    use_tree: &ast::UseTree,
+    use_module: Module,
+) -> bool {
+    let Some(segment) = name_ref.syntax().parent().and_then(ast::PathSegment::cast) else {
+        return false;
+    };
+    let path = segment.parent_path();
+    let Some(ref_use_tree) = path.top_path().syntax().parent().and_then(ast::UseTree::cast) else {
+        return false;
+    };
+
+    // Ignore `use_tree` itself and any ancestor path prefix of `use_tree`
+    // (e.g. `foo` in `use foo::{self, Bar};` when checking `self`).
+    if ctx.sema.hir_file_for(ref_use_tree.syntax()) == ctx.sema.hir_file_for(use_tree.syntax())
+        && ref_use_tree.syntax().text_range().contains_range(use_tree.syntax().text_range())
+    {
+        return false;
+    }
+
+    let prefix_path = if let Some(qualifier) = path.qualifier() {
+        Some(qualifier)
+    } else if segment.coloncolon_token().is_some() || path.coloncolon_token().is_some() {
+        // Leading `::` resolves from the extern prelude, not a local import.
+        return false;
+    } else {
+        let mut parent_prefix = None;
+        for ancestor in ref_use_tree.syntax().ancestors().skip(1).filter_map(ast::UseTree::cast) {
+            if let Some(p) = ancestor.path() {
+                parent_prefix = Some(p);
+                break;
+            }
+            if ancestor.coloncolon_token().is_some() {
+                return false;
+            }
+        }
+        parent_prefix
+    };
+
+    match prefix_path {
+        Some(prefix) => matches!(
+            ctx.sema.resolve_path(&prefix),
+            Some(PathResolution::Def(ModuleDef::Module(m))) if m == use_module
+        ),
+        None => {
+            let Some(ref_module) = ctx.sema.scope(name_ref.syntax()).map(|s| s.module()) else {
+                return false;
+            };
+            is_in_module_or_block(ctx.db(), ref_module, use_module)
+        }
+    }
+}
+
+fn is_in_module_or_block(db: &RootDatabase, mut module: Module, target: Module) -> bool {
+    loop {
+        if module == target {
+            return true;
+        }
+        if module.nearest_non_block_module(db) == module {
+            return false;
+        }
+        let Some(parent) = module.parent(db) else {
+            return false;
+        };
+        module = parent;
+    }
 }
 
 /// Build a search scope spanning the given module but none of its submodules.
@@ -1141,6 +1234,278 @@ pub fn DeriveIdentity() {}
 $0use bar::DeriveIdentity;$0
 fn main() {
     DeriveIdentity();
+}
+"#,
+        );
+    }
+
+    #[test]
+    fn nested_use_in_function_keeps_outer_import() {
+        check_assist(
+            remove_unused_imports,
+            r#"
+mod net {
+    pub struct Ipv4Addr;
+    pub struct Ipv6Addr;
+    pub enum IpAddr {
+        V4(Ipv4Addr),
+    }
+}
+
+use net::{IpAddr, Ipv4Addr, Ipv6Addr$0};
+
+fn nested_import() {
+    use IpAddr::V4;
+    let _ = V4(Ipv4Addr);
+}
+"#,
+            r#"
+mod net {
+    pub struct Ipv4Addr;
+    pub struct Ipv6Addr;
+    pub enum IpAddr {
+        V4(Ipv4Addr),
+    }
+}
+
+use net::{IpAddr, Ipv4Addr};
+
+fn nested_import() {
+    use IpAddr::V4;
+    let _ = V4(Ipv4Addr);
+}
+"#,
+        );
+    }
+
+    #[test]
+    fn nested_use_variants_keep_outer_import() {
+        // Sibling top-level `use` depending on previous import
+        check_assist_not_applicable(
+            remove_unused_imports,
+            r#"
+mod net {
+    pub enum IpAddr {
+        V4,
+    }
+}
+
+use net::IpAddr$0;
+use IpAddr::V4;
+
+fn main() {
+    let _ = V4;
+}
+"#,
+        );
+
+        // `self::` path (direct and braced) referencing module-level import
+        check_assist_not_applicable(
+            remove_unused_imports,
+            r#"
+mod net {
+    pub enum IpAddr {
+        V4,
+    }
+}
+
+use net::IpAddr$0;
+
+fn f() {
+    use self::IpAddr::V4;
+    let _ = V4;
+}
+"#,
+        );
+        check_assist_not_applicable(
+            remove_unused_imports,
+            r#"
+mod net {
+    pub enum IpAddr {
+        V4,
+    }
+}
+
+use net::IpAddr$0;
+
+fn f() {
+    use self::{IpAddr::V4};
+    let _ = V4;
+}
+"#,
+        );
+
+        // Renamed import referenced by nested `use`
+        check_assist_not_applicable(
+            remove_unused_imports,
+            r#"
+mod net {
+    pub enum IpAddr {
+        V4,
+    }
+}
+
+use net::IpAddr as MyIp$0;
+
+fn f() {
+    use MyIp::V4;
+    let _ = V4;
+}
+"#,
+        );
+
+        // Glob import referenced by nested `use`
+        check_assist_not_applicable(
+            remove_unused_imports,
+            r#"
+mod net {
+    pub enum IpAddr {
+        V4,
+    }
+}
+
+use net::*$0;
+
+fn f() {
+    use IpAddr::V4;
+    let _ = V4;
+}
+"#,
+        );
+
+        // Nested block inside function referencing outer block import
+        check_assist(
+            remove_unused_imports,
+            r#"
+mod net {
+    pub enum IpAddr {
+        V4,
+    }
+    pub struct Unused;
+}
+
+fn f() {
+    use net::{IpAddr, Unused$0};
+    {
+        use IpAddr::V4;
+        let _ = V4;
+    }
+}
+"#,
+            r#"
+mod net {
+    pub enum IpAddr {
+        V4,
+    }
+    pub struct Unused;
+}
+
+fn f() {
+    use net::IpAddr;
+    {
+        use IpAddr::V4;
+        let _ = V4;
+    }
+}
+"#,
+        );
+    }
+
+    #[test]
+    fn independent_import_does_not_keep_unused_import() {
+        // Another `use` rooted at the original module does not depend on the outer import
+        check_assist(
+            remove_unused_imports,
+            r#"
+mod net {
+    pub enum IpAddr {
+        V4,
+    }
+}
+
+use net::IpAddr$0;
+
+fn f() {
+    use net::{IpAddr::V4};
+    let _ = V4;
+}
+"#,
+            r#"
+mod net {
+    pub enum IpAddr {
+        V4,
+    }
+}
+
+
+fn f() {
+    use net::{IpAddr::V4};
+    let _ = V4;
+}
+"#,
+        );
+
+        // Unused `self` in braced import must still be removed despite ancestor path segment
+        check_assist(
+            remove_unused_imports,
+            r#"
+mod foo {
+    pub struct Bar;
+}
+
+use foo::{self, Bar}$0;
+
+fn main() {
+    let _ = Bar;
+}
+"#,
+            r#"
+mod foo {
+    pub struct Bar;
+}
+
+use foo::Bar;
+
+fn main() {
+    let _ = Bar;
+}
+"#,
+        );
+
+        // Relative `use` inside an inline submodule does not keep parent's unused import
+        check_assist(
+            remove_unused_imports,
+            r#"
+mod net {
+    pub enum IpAddr {
+        V4,
+    }
+}
+
+use net::IpAddr$0;
+
+mod z {
+    use crate::net::IpAddr;
+    use IpAddr::V4;
+    fn f() {
+        let _ = V4;
+    }
+}
+"#,
+            r#"
+mod net {
+    pub enum IpAddr {
+        V4,
+    }
+}
+
+
+mod z {
+    use crate::net::IpAddr;
+    use IpAddr::V4;
+    fn f() {
+        let _ = V4;
+    }
 }
 "#,
         );
