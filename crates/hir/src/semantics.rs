@@ -61,7 +61,7 @@ use crate::{
     Trait, TupleField, Type, TypeAlias, TypeParam, Union, Variant,
     db::HirDatabase,
     semantics::source_to_def::{ChildContainer, SourceToDefCache, SourceToDefCtx},
-    source_analyzer::{SourceAnalyzer, resolve_hir_path},
+    source_analyzer::{DefInfo, NonModuleInfo, SourceAnalyzer, resolve_hir_path},
 };
 
 const CONTINUE_NO_BREAKS: ControlFlow<Infallible, ()> = ControlFlow::Continue(());
@@ -688,7 +688,7 @@ impl<'db> SemanticsImpl<'db> {
     }
 
     pub fn derive_helpers_in_scope(&self, adt: &ast::Adt) -> Option<Vec<(Symbol, Symbol)>> {
-        let sa = self.analyze_no_infer(adt.syntax())?;
+        let sa = self.analyze(adt.syntax())?;
         let id = sa.file_id.ast_id_map(self.db).ast_id(adt);
         let result = sa
             .resolver
@@ -711,7 +711,7 @@ impl<'db> SemanticsImpl<'db> {
             _ => None,
         })?;
         let attr_name = attr.path().and_then(|it| it.as_single_name_ref())?.as_name();
-        let sa = self.analyze_no_infer(adt.syntax())?;
+        let sa = self.analyze(adt.syntax())?;
         let id = sa.file_id.ast_id_map(self.db).ast_id(&adt);
         let res: Vec<_> = sa
             .resolver
@@ -828,7 +828,7 @@ impl<'db> SemanticsImpl<'db> {
                     string.syntax().parent().filter(|it| it.kind() == SyntaxKind::LITERAL)?;
                 let parent = literal.parent()?;
                 if let Some(format_args) = ast::FormatArgsExpr::cast(parent.clone()) {
-                    let source_analyzer = self.analyze_no_infer(format_args.syntax())?;
+                    let source_analyzer = self.analyze(format_args.syntax())?;
                     let format_args = self.wrap_node_infile(format_args);
                     let res = source_analyzer
                         .as_format_args_parts(self.db, format_args.as_ref())?
@@ -837,7 +837,7 @@ impl<'db> SemanticsImpl<'db> {
                     Some(res)
                 } else {
                     let asm = ast::AsmExpr::cast(parent)?;
-                    let source_analyzer = self.analyze_no_infer(asm.syntax())?;
+                    let source_analyzer = self.analyze(asm.syntax())?;
                     let line = asm.template().position(|it| *it.syntax() == literal)?;
                     let asm = self.wrap_node_infile(asm);
                     let (owner, (expr, asm_parts)) = source_analyzer.as_asm_parts(asm.as_ref())?;
@@ -934,14 +934,13 @@ impl<'db> SemanticsImpl<'db> {
         let parent = literal.parent()?;
         if let Some(format_args) = ast::FormatArgsExpr::cast(parent.clone()) {
             let source_analyzer =
-                self.analyze_impl(InFile::new(file_id, format_args.syntax()), None, false)?;
+                self.analyze_impl(InFile::new(file_id, format_args.syntax()), None)?;
             source_analyzer
                 .resolve_offset_in_format_args(self.db, InFile::new(file_id, &format_args), offset)
                 .map(|(range, res)| (range, res.map(Either::Left)))
         } else {
             let asm = ast::AsmExpr::cast(parent)?;
-            let source_analyzer =
-                self.analyze_impl(InFile::new(file_id, asm.syntax()), None, false)?;
+            let source_analyzer = self.analyze_impl(InFile::new(file_id, asm.syntax()), None)?;
             let line = asm.template().position(|it| *it.syntax() == literal)?;
             source_analyzer
                 .resolve_offset_in_asm_template(InFile::new(file_id, &asm), line, offset)
@@ -952,8 +951,8 @@ impl<'db> SemanticsImpl<'db> {
     }
 
     pub fn debug_hir_at(&self, token: SyntaxToken) -> Option<String> {
-        self.analyze_no_infer(&token.parent()?).and_then(|it| {
-            Some(match it.body_or_sig.as_ref()? {
+        self.analyze(&token.parent()?).and_then(|it| {
+            Some(match it.body_or_sig()? {
                 crate::source_analyzer::BodyOrSig::Body { def, body, .. } => {
                     hir_def::expr_store::pretty::print_body_hir(
                         self.db,
@@ -1484,7 +1483,7 @@ impl<'db> SemanticsImpl<'db> {
                             let resolver = &token
                                 .parent()
                                 .and_then(|parent| {
-                                    self.analyze_impl(InFile::new(expansion, &parent), None, false)
+                                    self.analyze_impl(InFile::new(expansion, &parent), None)
                                 })?
                                 .resolver;
                             let id = expansion.ast_id_map(db).ast_id(&adt);
@@ -1996,7 +1995,14 @@ impl<'db> SemanticsImpl<'db> {
     pub fn get_unsafe_ops_for_unsafe_block(&self, block: ast::BlockExpr) -> Vec<ExprOrPatSource> {
         always!(block.unsafe_token().is_some());
         let Some(sa) = self.analyze(block.syntax()) else { return vec![] };
-        let Some((def, store, sm, Some(infer))) = sa.def() else { return vec![] };
+        let DefInfo::OtherDef(NonModuleInfo { store_owner: def, store, source_map: sm, .. }) =
+            sa.def_info
+        else {
+            return vec![];
+        };
+        let Some(infer) = sa.infer() else {
+            return vec![];
+        };
         let block = self.wrap_node_infile(ast::Expr::from(block));
         let Some(ExprOrPatId::ExprId(block)) = sm.node_expr(block.as_ref()) else {
             return Vec::new();
@@ -2056,7 +2062,7 @@ impl<'db> SemanticsImpl<'db> {
         &self,
         name_ref: &ast::NameRef,
     ) -> Option<(Either<EnumVariant, Field>, GenericSubstitution<'db>)> {
-        self.analyze_no_infer(name_ref.syntax())?.resolve_offset_of_field(self.db, name_ref)
+        self.analyze(name_ref.syntax())?.resolve_offset_of_field(self.db, name_ref)
     }
 
     pub fn resolve_mod_path(
@@ -2137,14 +2143,12 @@ impl<'db> SemanticsImpl<'db> {
     }
 
     pub fn scope(&self, node: &SyntaxNode) -> Option<SemanticsScope<'db>> {
-        self.analyze_no_infer(node).map(
-            |SourceAnalyzer { file_id, resolver, infer_body, .. }| SemanticsScope {
-                db: self.db,
-                file_id,
-                resolver,
-                infer_body,
-            },
-        )
+        self.analyze(node).map(|sa| SemanticsScope {
+            db: self.db,
+            infer_body: sa.infer_body(),
+            file_id: sa.file_id,
+            resolver: sa.resolver,
+        })
     }
 
     pub fn scope_at_offset(
@@ -2152,14 +2156,12 @@ impl<'db> SemanticsImpl<'db> {
         node: &SyntaxNode,
         offset: TextSize,
     ) -> Option<SemanticsScope<'db>> {
-        self.analyze_with_offset_no_infer(node, offset).map(
-            |SourceAnalyzer { file_id, resolver, infer_body, .. }| SemanticsScope {
-                db: self.db,
-                file_id,
-                resolver,
-                infer_body,
-            },
-        )
+        self.analyze_with_offset(node, offset).map(|sa| SemanticsScope {
+            db: self.db,
+            infer_body: sa.infer_body(),
+            file_id: sa.file_id,
+            resolver: sa.resolver,
+        })
     }
 
     /// Search for a definition's source and cache its syntax tree
@@ -2260,81 +2262,41 @@ impl<'db> SemanticsImpl<'db> {
     }
 
     /// Returns none if the file of the node is not part of a crate.
-    fn analyze(&self, node: &SyntaxNode) -> Option<SourceAnalyzer<'db>> {
+    fn analyze(&self, node: &SyntaxNode) -> Option<SourceAnalyzer<'_, 'db>> {
         let node = self.find_file(node);
-        self.analyze_impl(node, None, true)
+        self.analyze_impl(node, None)
     }
 
-    /// Returns none if the file of the node is not part of a crate.
-    fn analyze_no_infer(&self, node: &SyntaxNode) -> Option<SourceAnalyzer<'db>> {
-        let node = self.find_file(node);
-        self.analyze_impl(node, None, false)
-    }
-
-    fn analyze_with_offset_no_infer(
+    fn analyze_with_offset(
         &self,
         node: &SyntaxNode,
         offset: TextSize,
-    ) -> Option<SourceAnalyzer<'db>> {
+    ) -> Option<SourceAnalyzer<'_, 'db>> {
         let node = self.find_file(node);
-        self.analyze_impl(node, Some(offset), false)
+        self.analyze_impl(node, Some(offset))
     }
 
     fn analyze_impl(
         &self,
         node: InFile<&SyntaxNode>,
         offset: Option<TextSize>,
-        // replace this, just make the inference result a `LazyCell`
-        infer: bool,
-    ) -> Option<SourceAnalyzer<'db>> {
+    ) -> Option<SourceAnalyzer<'_, 'db>> {
         let _p = tracing::info_span!("SemanticsImpl::analyze_impl").entered();
 
         let container = self.with_ctx(|ctx| ctx.find_container(node))?;
 
-        let resolver = match container {
-            ChildContainer::DefWithBodyId(def) => {
-                return Some(if infer {
-                    SourceAnalyzer::new_for_body(self.db, def, node, offset)
-                } else {
-                    SourceAnalyzer::new_for_body_no_infer(self.db, def, node, offset)
-                });
+        let def = match container {
+            ChildContainer::DefWithBodyId(def) => def.into(),
+            ChildContainer::VariantId(def) => def.into(),
+            ChildContainer::TraitId(def) => GenericDefId::from(def).into(),
+            ChildContainer::ImplId(def) => def.into(),
+            ChildContainer::EnumId(def) => GenericDefId::from(def).into(),
+            ChildContainer::GenericDefId(def) => def.into(),
+            ChildContainer::ModuleId(def) => {
+                return Some(SourceAnalyzer::new_for_module(self.db, def, node.file_id));
             }
-            ChildContainer::VariantId(def) => {
-                return Some(SourceAnalyzer::new_variant_body(
-                    self.db, self, def, node, offset, infer,
-                ));
-            }
-            ChildContainer::TraitId(it) => {
-                return Some(if infer {
-                    SourceAnalyzer::new_generic_def(self.db, self, it.into(), node, offset)
-                } else {
-                    SourceAnalyzer::new_generic_def_no_infer(self.db, self, it.into(), node, offset)
-                });
-            }
-            ChildContainer::ImplId(it) => {
-                return Some(if infer {
-                    SourceAnalyzer::new_generic_def(self.db, self, it.into(), node, offset)
-                } else {
-                    SourceAnalyzer::new_generic_def_no_infer(self.db, self, it.into(), node, offset)
-                });
-            }
-            ChildContainer::EnumId(it) => {
-                return Some(if infer {
-                    SourceAnalyzer::new_generic_def(self.db, self, it.into(), node, offset)
-                } else {
-                    SourceAnalyzer::new_generic_def_no_infer(self.db, self, it.into(), node, offset)
-                });
-            }
-            ChildContainer::GenericDefId(it) => {
-                return Some(if infer {
-                    SourceAnalyzer::new_generic_def(self.db, self, it, node, offset)
-                } else {
-                    SourceAnalyzer::new_generic_def_no_infer(self.db, self, it, node, offset)
-                });
-            }
-            ChildContainer::ModuleId(it) => it.resolver(self.db),
         };
-        Some(SourceAnalyzer::new_for_resolver(resolver, node))
+        Some(SourceAnalyzer::new_for_def(self, def, node, offset))
     }
 
     fn cache(&self, root_node: SyntaxNode, file_id: HirFileId) {
@@ -2462,7 +2424,7 @@ impl<'db> SemanticsImpl<'db> {
         text_range: TextRange,
     ) -> Option<FxIndexSet<Local<'db>>> {
         let sa = self.analyze(element.either(|e| e.syntax(), |s| s.syntax()))?;
-        let infer_body = sa.infer_body?;
+        let infer_body = sa.infer_body()?;
         let store = sa.store()?;
         let mut resolver = sa.resolver.clone();
         let def = resolver.expression_store_owner()?;
@@ -2561,7 +2523,7 @@ impl<'db> SemanticsImpl<'db> {
         offset: TextSize,
         where_clause: ast::WhereClause,
     ) -> crate::PredicateEvaluationResult {
-        let Some(analyzer) = self.analyze_with_offset_no_infer(node, offset) else {
+        let Some(analyzer) = self.analyze_with_offset(node, offset) else {
             return crate::PredicateEvaluationResult::unsupported(
                 "predicate evaluation is only supported in files that belong to a crate",
             );

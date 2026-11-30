@@ -13,8 +13,8 @@ use std::{
 use either::Either;
 use hir_def::{
     AdtId, AssocItemId, CallableDefId, ConstId, DefWithBodyId, ExpressionStoreOwnerId, FieldId,
-    FunctionId, GenericDefId, HasModule, LocalFieldId, LoweringMode, ModuleDefId, StructId,
-    VariantId,
+    FunctionId, GenericDefId, HasModule, LocalFieldId, LoweringMode, ModuleDefId, ModuleId,
+    StructId, VariantId,
     expr_store::{
         Body, BodySourceMap, ExpressionStore, ExpressionStoreSourceMap, HygieneId,
         lower::{ExprCollector, lower_generic_params},
@@ -24,7 +24,7 @@ use hir_def::{
     hir::{BindingId, Expr, ExprId, ExprOrPatId, Pat, PatId, generics::GenericParams},
     lang_item::LangItems,
     nameres::MacroSubNs,
-    resolver::{ResolveValueResult, Resolver, TypeNs, ValueNs, resolver_for_scope},
+    resolver::{HasResolver, ResolveValueResult, Resolver, TypeNs, ValueNs, resolver_for_scope},
     type_ref::{ConstRef, Mutability, TypeRefId},
     visibility::Visibility,
 };
@@ -73,119 +73,69 @@ use crate::{
 
 /// `SourceAnalyzer` is a convenience wrapper which exposes HIR API in terms of
 /// original source files. It should not be used inside the HIR itself.
-#[derive(Debug)]
-pub(crate) struct SourceAnalyzer<'db> {
+pub(crate) struct SourceAnalyzer<'sema, 'db> {
+    db: &'db dyn HirDatabase,
     pub(crate) file_id: HirFileId,
     pub(crate) resolver: Resolver<'db>,
-    pub(crate) body_or_sig: Option<BodyOrSig<'db>>,
     pub(crate) type_owner: TypeOwnerId,
-    pub(crate) infer_body: Option<InferBodyId<'db>>,
+    pub(crate) def_info: DefInfo<'sema, 'db>,
 }
 
-#[derive(Debug)]
+pub(crate) enum DefInfo<'sema, 'db> {
+    Module,
+    OtherDef(NonModuleInfo<'sema, 'db>),
+}
+
+pub(crate) struct NonModuleInfo<'sema, 'db> {
+    sema: &'sema SemanticsImpl<'db>,
+    expr: Option<ExprId>,
+    infer_body: OnceCell<Option<InferBodyId<'db>>>,
+    infer: OnceCell<Option<(InferBodyId<'db>, &'db InferenceResult<'db>)>>,
+    pub(crate) generic_def: GenericDefId,
+    pub(crate) body_or_sig: BodyOrSig<'db>,
+    pub(crate) store_owner: ExpressionStoreOwnerId,
+    pub(crate) store: &'db ExpressionStore,
+    pub(crate) source_map: &'db ExpressionStoreSourceMap,
+}
+
 pub(crate) enum BodyOrSig<'db> {
     Body {
         def: DefWithBodyId,
         body: &'db Body,
         source_map: &'db BodySourceMap,
-        infer: Option<&'db InferenceResult<'db>>,
     },
     VariantFields {
         def: VariantId,
-        store: &'db ExpressionStore,
-        source_map: &'db ExpressionStoreSourceMap,
-        infer: Option<&'db InferenceResult<'db>>,
     },
     Sig {
         def: GenericDefId,
-        store: &'db ExpressionStore,
-        source_map: &'db ExpressionStoreSourceMap,
-        infer: Option<&'db InferenceResult<'db>>,
         #[expect(dead_code)]
         generics: &'db GenericParams,
     },
 }
 
-impl<'db> SourceAnalyzer<'db> {
-    pub(crate) fn new_for_body(
-        db: &'db dyn HirDatabase,
-        def: DefWithBodyId,
-        node: InFile<&SyntaxNode>,
-        offset: Option<TextSize>,
-    ) -> SourceAnalyzer<'db> {
-        Self::new_for_body_(db, def, node, offset, Some(InferenceResult::of(db, def)))
-    }
-
-    pub(crate) fn new_for_body_no_infer(
-        db: &'db dyn HirDatabase,
-        def: DefWithBodyId,
-        node: InFile<&SyntaxNode>,
-        offset: Option<TextSize>,
-    ) -> SourceAnalyzer<'db> {
-        Self::new_for_body_(db, def, node, offset, None)
-    }
-
-    pub(crate) fn new_for_body_(
-        db: &'db dyn HirDatabase,
-        def: DefWithBodyId,
+impl<'sema, 'db> SourceAnalyzer<'sema, 'db> {
+    pub(crate) fn new_for_def(
+        sema: &'sema SemanticsImpl<'db>,
+        def: ExpressionStoreOwnerId,
         node @ InFile { file_id, .. }: InFile<&SyntaxNode>,
         offset: Option<TextSize>,
-        infer: Option<&'db InferenceResult<'db>>,
-    ) -> SourceAnalyzer<'db> {
-        let (body, source_map) = Body::with_source_map(db, def);
-        let scopes = ExprScopes::of(db, def);
-        let scope = match offset {
-            None => scope_for(db, scopes, source_map, node),
-            Some(offset) => {
-                debug_assert!(
-                    node.text_range().contains_inclusive(offset),
-                    "{:?} not in {:?}",
-                    offset,
-                    node.text_range()
-                );
-                scope_for_offset(db, scopes, source_map, node.file_id, offset)
+    ) -> Self {
+        let db = sema.db;
+        let (body_or_sig, store, source_map) = match def {
+            ExpressionStoreOwnerId::Signature(def) => {
+                let (generics, store, source_map) = GenericParams::with_source_map(db, def);
+                (BodyOrSig::Sig { def, generics }, store, source_map)
+            }
+            ExpressionStoreOwnerId::Body(def) => {
+                let (body, source_map) = Body::with_source_map(db, def);
+                (BodyOrSig::Body { def, body, source_map }, &***body, &**source_map)
+            }
+            ExpressionStoreOwnerId::VariantFields(def) => {
+                let (fields, source_map) = def.fields_with_source_map(db);
+                (BodyOrSig::VariantFields { def }, &fields.store, source_map)
             }
         };
-        let (scope, _expr) = scope.unzip();
-        let resolver = resolver_for_scope(db, def, scope);
-        SourceAnalyzer {
-            resolver,
-            body_or_sig: Some(BodyOrSig::Body { def, body, source_map, infer }),
-            file_id,
-            type_owner: def.generic_def(db).into(),
-            infer_body: Some(def.into()),
-        }
-    }
-
-    pub(crate) fn new_generic_def(
-        db: &'db dyn HirDatabase,
-        sema: &SemanticsImpl<'db>,
-        def: GenericDefId,
-        node: InFile<&SyntaxNode>,
-        offset: Option<TextSize>,
-    ) -> SourceAnalyzer<'db> {
-        Self::new_generic_def_(db, sema, def, node, offset, true)
-    }
-
-    pub(crate) fn new_generic_def_no_infer(
-        db: &'db dyn HirDatabase,
-        sema: &SemanticsImpl<'db>,
-        def: GenericDefId,
-        node: InFile<&SyntaxNode>,
-        offset: Option<TextSize>,
-    ) -> SourceAnalyzer<'db> {
-        Self::new_generic_def_(db, sema, def, node, offset, false)
-    }
-
-    pub(crate) fn new_generic_def_(
-        db: &'db dyn HirDatabase,
-        sema: &SemanticsImpl<'db>,
-        def: GenericDefId,
-        node @ InFile { file_id, .. }: InFile<&SyntaxNode>,
-        offset: Option<TextSize>,
-        infer: bool,
-    ) -> SourceAnalyzer<'db> {
-        let (generics, store, source_map) = GenericParams::with_source_map(db, def);
         let scopes = ExprScopes::of(db, def);
         let scope = match offset {
             None => scope_for(db, scopes, source_map, node),
@@ -201,148 +151,104 @@ impl<'db> SourceAnalyzer<'db> {
         };
         let (scope, expr) = scope.unzip();
         let resolver = resolver_for_scope(db, def, scope);
-        let infer_body = expr.and_then(|expr| {
-            sema.infer_body_for_expr_or_pat(
-                ExpressionStoreOwnerId::Signature(def),
+        let generic_def = def.generic_def(db);
+        SourceAnalyzer {
+            db,
+            resolver,
+            file_id,
+            type_owner: generic_def.into(),
+            def_info: DefInfo::OtherDef(NonModuleInfo {
+                sema,
+                body_or_sig,
+                expr,
+                generic_def,
+                infer_body: OnceCell::new(),
+                infer: OnceCell::new(),
+                store_owner: def,
                 store,
-                expr.into(),
-            )
-        });
-        let infer = if infer && let Some(infer_body) = infer_body {
-            Some(InferenceResult::of(db, infer_body))
-        } else {
-            None
-        };
-        SourceAnalyzer {
-            resolver,
-            body_or_sig: Some(BodyOrSig::Sig { def, store, source_map, generics, infer }),
-            file_id,
-            type_owner: def.into(),
-            infer_body,
-        }
-    }
-
-    pub(crate) fn new_variant_body(
-        db: &'db dyn HirDatabase,
-        sema: &SemanticsImpl<'db>,
-        def: VariantId,
-        node @ InFile { file_id, .. }: InFile<&SyntaxNode>,
-        offset: Option<TextSize>,
-        infer: bool,
-    ) -> SourceAnalyzer<'db> {
-        let (fields, source_map) = def.fields_with_source_map(db);
-        let scopes = ExprScopes::of(db, def);
-        let scope = match offset {
-            None => scope_for(db, scopes, source_map, node),
-            Some(offset) => {
-                debug_assert!(
-                    node.text_range().contains_inclusive(offset),
-                    "{:?} not in {:?}",
-                    offset,
-                    node.text_range()
-                );
-                scope_for_offset(db, scopes, source_map, node.file_id, offset)
-            }
-        };
-        let (scope, expr) = scope.unzip();
-        let resolver = resolver_for_scope(db, def, scope);
-        let infer_body = expr.and_then(|expr| {
-            sema.infer_body_for_expr_or_pat(
-                ExpressionStoreOwnerId::VariantFields(def),
-                &fields.store,
-                expr.into(),
-            )
-        });
-        let infer = if infer && let Some(infer_body) = infer_body {
-            Some(InferenceResult::of(db, infer_body))
-        } else {
-            None
-        };
-        SourceAnalyzer {
-            resolver,
-            body_or_sig: Some(BodyOrSig::VariantFields {
-                def,
-                store: &fields.store,
                 source_map,
-                infer,
             }),
-            file_id,
-            type_owner: GenericDefId::from(def.adt_id(db)).into(),
-            infer_body,
         }
     }
 
-    pub(crate) fn new_for_resolver(
-        resolver: Resolver<'db>,
-        node: InFile<&SyntaxNode>,
-    ) -> SourceAnalyzer<'db> {
+    pub(crate) fn new_for_module(
+        db: &'db dyn HirDatabase,
+        module: ModuleId,
+        file_id: HirFileId,
+    ) -> Self {
         SourceAnalyzer {
-            type_owner: resolver
-                .generic_def()
-                .map(Into::into)
-                .unwrap_or_else(|| TypeOwnerId::NoParams(resolver.krate())),
-            resolver,
-            body_or_sig: None,
-            file_id: node.file_id,
-            infer_body: None,
+            db,
+            resolver: module.resolver(db),
+            type_owner: TypeOwnerId::NoParams(module.krate(db)),
+            file_id,
+            def_info: DefInfo::Module,
         }
     }
 
-    fn owner(&self) -> Option<ExpressionStoreOwnerId> {
-        self.body_or_sig.as_ref().map(|it| match *it {
+    pub(crate) fn non_module_info(&self) -> Option<&NonModuleInfo<'sema, 'db>> {
+        match &self.def_info {
+            DefInfo::Module => None,
+            DefInfo::OtherDef(it) => Some(it),
+        }
+    }
+
+    pub(crate) fn body_or_sig(&self) -> Option<&BodyOrSig<'db>> {
+        self.non_module_info().map(|it| &it.body_or_sig)
+    }
+
+    pub(crate) fn store_owner(&self) -> Option<ExpressionStoreOwnerId> {
+        self.body_or_sig().map(|it| match *it {
             BodyOrSig::VariantFields { def, .. } => def.into(),
             BodyOrSig::Sig { def, .. } => def.into(),
             BodyOrSig::Body { def, .. } => def.into(),
         })
     }
 
-    fn infer(&self) -> Option<&'db InferenceResult<'db>> {
-        self.body_or_sig.as_ref().and_then(|it| match *it {
-            BodyOrSig::VariantFields { infer, .. }
-            | BodyOrSig::Sig { infer, .. }
-            | BodyOrSig::Body { infer, .. } => infer,
+    pub(crate) fn generic_def(&self) -> Option<GenericDefId> {
+        self.non_module_info().map(|it| it.generic_def)
+    }
+
+    pub(crate) fn infer_body(&self) -> Option<InferBodyId<'db>> {
+        let info = self.non_module_info()?;
+        *info.infer_body.get_or_init(|| {
+            if let BodyOrSig::Body { def, .. } = info.body_or_sig {
+                return Some(def.into());
+            }
+
+            let expr = info.expr?;
+            info.sema.infer_body_for_expr_or_pat(info.store_owner, info.store, expr.into())
         })
+    }
+
+    pub(crate) fn infer_with_def(&self) -> Option<(InferBodyId<'db>, &'db InferenceResult<'db>)> {
+        let info = self.non_module_info()?;
+        *info.infer.get_or_init(|| {
+            let infer_body = self.infer_body()?;
+            Some((infer_body, InferenceResult::of(self.db, infer_body)))
+        })
+    }
+
+    pub(crate) fn infer(&self) -> Option<&'db InferenceResult<'db>> {
+        self.infer_with_def().map(|(_def, infer)| infer)
+    }
+
+    pub(crate) fn body(&self) -> Option<(&'db Body, &'db BodySourceMap)> {
+        match *self.body_or_sig()? {
+            BodyOrSig::Body { body, source_map, .. } => Some((body, source_map)),
+            BodyOrSig::VariantFields { .. } | BodyOrSig::Sig { .. } => None,
+        }
     }
 
     pub(crate) fn ty(&self, ty: Ty<'db>) -> Type<'db> {
         Type { owner: self.type_owner, ty: EarlyBinder::bind(ty) }
     }
 
-    pub(crate) fn def(
-        &self,
-    ) -> Option<(
-        ExpressionStoreOwnerId,
-        &'db ExpressionStore,
-        &'db ExpressionStoreSourceMap,
-        Option<&'db InferenceResult<'db>>,
-    )> {
-        self.body_or_sig.as_ref().map(|it| match *it {
-            BodyOrSig::VariantFields { def, store, source_map, infer, .. } => {
-                (def.into(), store, source_map, infer)
-            }
-            BodyOrSig::Sig { def, store, source_map, infer, .. } => {
-                (def.into(), store, source_map, infer)
-            }
-            BodyOrSig::Body { def, body, source_map, infer, .. } => {
-                (def.into(), &body.store, &source_map.store, infer)
-            }
-        })
-    }
-
     pub(crate) fn store(&self) -> Option<&'db ExpressionStore> {
-        self.body_or_sig.as_ref().map(|it| match *it {
-            BodyOrSig::Sig { store, .. } => store,
-            BodyOrSig::VariantFields { store, .. } => store,
-            BodyOrSig::Body { body, .. } => &body.store,
-        })
+        self.non_module_info().map(|it| it.store)
     }
 
     pub(crate) fn store_sm(&self) -> Option<&'db ExpressionStoreSourceMap> {
-        self.body_or_sig.as_ref().map(|it| match *it {
-            BodyOrSig::Sig { source_map, .. } => source_map,
-            BodyOrSig::VariantFields { source_map, .. } => source_map,
-            BodyOrSig::Body { source_map, .. } => &source_map.store,
-        })
+        self.non_module_info().map(|it| it.source_map)
     }
 
     fn param_and<'a>(&self, param_env: ParamEnv<'a>) -> ParamEnvAndCrate<'a> {
@@ -350,18 +256,9 @@ impl<'db> SourceAnalyzer<'db> {
     }
 
     fn trait_environment(&self, db: &'db dyn HirDatabase) -> ParamEnvAndCrate<'db> {
-        self.param_and(self.body_or_sig.as_ref().map_or_else(ParamEnv::empty, |body_or_sig| {
-            let def = match *body_or_sig {
-                BodyOrSig::Body { def, .. } => def.generic_def(db),
-                BodyOrSig::VariantFields { def, .. } => match def {
-                    VariantId::EnumVariantId(def) => def.loc(db).parent.into(),
-                    VariantId::StructId(def) => def.into(),
-                    VariantId::UnionId(def) => def.into(),
-                },
-                BodyOrSig::Sig { def, .. } => def,
-            };
-            db.trait_environment(def)
-        }))
+        self.param_and(
+            self.generic_def().map_or_else(ParamEnv::empty, |def| db.trait_environment(def)),
+        )
     }
 
     pub(crate) fn evaluate_where_clause(
@@ -369,7 +266,7 @@ impl<'db> SourceAnalyzer<'db> {
         db: &'db dyn HirDatabase,
         where_clause: ast::WhereClause,
     ) -> PredicateEvaluationResult {
-        let Some(owner) = self.owner() else {
+        let Some(owner) = self.store_owner() else {
             // FIXME
             return PredicateEvaluationResult::unsupported(
                 "predicate evaluation is only supported inside an item",
@@ -596,10 +493,7 @@ impl<'db> SourceAnalyzer<'db> {
         _db: &'db dyn HirDatabase,
         _param: &ast::SelfParam,
     ) -> Option<Type<'db>> {
-        let binding = match self.body_or_sig.as_ref()? {
-            BodyOrSig::Sig { .. } | BodyOrSig::VariantFields { .. } => return None,
-            BodyOrSig::Body { body, .. } => body.self_param?.formal,
-        };
+        let binding = self.body()?.0.self_param?.formal;
         let ty = self.infer()?.binding_ty(binding);
         Some(self.ty(ty))
     }
@@ -700,9 +594,9 @@ impl<'db> SourceAnalyzer<'db> {
         &self,
         field: &ast::FieldExpr,
     ) -> Option<Either<Field, TupleField<'db>>> {
-        let def = self.infer_body?;
+        let (def, infer) = self.infer_with_def()?;
         let expr_id = self.expr_id(field.clone().into())?.as_expr()?;
-        self.infer()?.field_resolution(expr_id).map(|it| {
+        infer.field_resolution(expr_id).map(|it| {
             it.map_either(Into::into, |f| TupleField { owner: def, tuple: f.tuple, index: f.index })
         })
     }
@@ -727,14 +621,13 @@ impl<'db> SourceAnalyzer<'db> {
         field: &ast::FieldExpr,
     ) -> Option<(Either<Either<Field, TupleField<'db>>, Function>, Option<GenericSubstitution<'db>>)>
     {
-        let def = self.infer_body?;
+        let (def, infer) = self.infer_with_def()?;
         let expr_id = self.expr_id(field.clone().into())?.as_expr()?;
-        let inference_result = self.infer()?;
-        match inference_result.field_resolution(expr_id) {
+        match infer.field_resolution(expr_id) {
             Some(field) => match field {
                 Either::Left(field) => Some((
                     Either::Left(Either::Left(field.into())),
-                    self.field_subst(expr_id, inference_result, db),
+                    self.field_subst(expr_id, infer, db),
                 )),
                 Either::Right(field) => Some((
                     Either::Left(Either::Right(TupleField {
@@ -745,7 +638,7 @@ impl<'db> SourceAnalyzer<'db> {
                     None,
                 )),
             },
-            None => inference_result.method_resolution(expr_id).map(|(f, substs)| {
+            None => infer.method_resolution(expr_id).map(|(f, substs)| {
                 let (f, subst) = self.resolve_impl_method_or_trait_def_with_subst(db, f, substs);
                 (Either::Right(f), GenericSubstitution::new_from_fn(f, subst, self.type_owner))
             }),
@@ -964,6 +857,7 @@ impl<'db> SourceAnalyzer<'db> {
         let expr_id = self.store_sm()?.node_expr(InFile::new(self.file_id, &expr))?;
         let interner = DbInterner::new_no_crate(db);
 
+        let (def, infer) = self.infer_with_def()?;
         let ast_name = field.field_name()?;
         let local_name = ast_name.as_name();
         let local = if field.name_ref().is_some() {
@@ -979,16 +873,14 @@ impl<'db> SourceAnalyzer<'db> {
                 &path,
                 name_hygiene(db, InFile::new(self.file_id, ast_name.syntax())),
             ) {
-                Some(ValueNs::LocalBinding(binding_id)) => Some(Local {
-                    binding_id,
-                    parent: self.owner()?,
-                    parent_infer: self.infer_body?,
-                }),
+                Some(ValueNs::LocalBinding(binding_id)) => {
+                    Some(Local { binding_id, parent: self.store_owner()?, parent_infer: def })
+                }
                 _ => None,
             }
         };
-        let (adt, subst) = self.infer()?.type_of_expr_or_pat(expr_id)?.as_adt()?;
-        let variant = self.infer()?.variant_resolution_for_expr_or_pat(expr_id)?;
+        let (adt, subst) = infer.type_of_expr_or_pat(expr_id)?.as_adt()?;
+        let variant = infer.variant_resolution_for_expr_or_pat(expr_id)?;
         let variant_data = variant.fields(db);
         let field = FieldId { parent: variant, local_id: variant_data.field(&local_name)? };
         let field_ty = (*db.field_types(variant).get(field.local_id)?)
@@ -1073,7 +965,7 @@ impl<'db> SourceAnalyzer<'db> {
             db,
             &self.resolver,
             store_owner,
-            self.infer_body,
+            self.infer_body(),
             path,
             HygieneId::ROOT,
         )?;
@@ -1433,7 +1325,7 @@ impl<'db> SourceAnalyzer<'db> {
             let res = resolve_hir_path_(
                 db,
                 &self.resolver,
-                self.infer_body,
+                self.infer_body(),
                 &hir_path,
                 prefer_value_ns,
                 name_hygiene(db, InFile::new(self.file_id, path.syntax())),
@@ -1506,7 +1398,7 @@ impl<'db> SourceAnalyzer<'db> {
         Some(resolve_hir_path_(
             db,
             &self.resolver,
-            self.infer_body,
+            self.infer_body(),
             &hir_path,
             false,
             name_hygiene(db, InFile::new(self.file_id, path.syntax())),
@@ -1613,7 +1505,13 @@ impl<'db> SourceAnalyzer<'db> {
         db: &'db dyn HirDatabase,
         macro_expr: InFile<&ast::MacroExpr>,
     ) -> bool {
-        if let Some((def, body, sm, Some(infer))) = self.def()
+        if let DefInfo::OtherDef(NonModuleInfo {
+            store_owner: def,
+            store: body,
+            source_map: sm,
+            ..
+        }) = self.def_info
+            && let Some(infer) = self.infer()
             && let Some(expanded_expr) = sm.macro_expansion_expr(macro_expr)
         {
             let mut is_unsafe = false;
@@ -1646,7 +1544,7 @@ impl<'db> SourceAnalyzer<'db> {
                     db,
                     &self.resolver,
                     self.resolver.expression_store_owner(),
-                    self.infer_body,
+                    self.infer_body(),
                     &Path::from_known_path_with_no_generic(ModPath::from_segments(
                         PathKind::Plain,
                         Some(name.clone()),
@@ -1664,7 +1562,7 @@ impl<'db> SourceAnalyzer<'db> {
         line: usize,
         offset: TextSize,
     ) -> Option<(ExpressionStoreOwnerId, (ExprId, TextRange, usize))> {
-        let (def, _, sm, _) = self.def()?;
+        let NonModuleInfo { store_owner: def, source_map: sm, .. } = *self.non_module_info()?;
         let (expr, args) = sm.asm_template_args(asm)?;
         Some(def).zip(
             args.get(line)?
@@ -1687,7 +1585,7 @@ impl<'db> SourceAnalyzer<'db> {
                     db,
                     &self.resolver,
                     self.resolver.expression_store_owner(),
-                    self.infer_body,
+                    self.infer_body(),
                     &Path::from_known_path_with_no_generic(ModPath::from_segments(
                         PathKind::Plain,
                         Some(name.clone()),
@@ -1703,7 +1601,7 @@ impl<'db> SourceAnalyzer<'db> {
         &self,
         asm: InFile<&ast::AsmExpr>,
     ) -> Option<(ExpressionStoreOwnerId, (ExprId, &[Vec<(TextRange, usize)>]))> {
-        let (def, _, sm, _) = self.def()?;
+        let NonModuleInfo { store_owner: def, source_map: sm, .. } = *self.non_module_info()?;
         Some(def).zip(sm.asm_template_args(asm))
     }
 
