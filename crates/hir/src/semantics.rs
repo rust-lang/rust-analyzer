@@ -2045,6 +2045,20 @@ impl<'db> SemanticsImpl<'db> {
         &self,
         path: &ast::Path,
     ) -> Option<(PathResolution<'db>, Option<GenericSubstitution<'db>>)> {
+        // The resolver uses the lexical scope for path qualifiers. Inferred
+        // expression and pattern resolutions apply to the final segment.
+        if path.parent_path().is_some() {
+            return self.analyze_no_infer(path.syntax())?.resolve_path(self.db, path);
+        }
+        // A lexical local shadows other values and has no substitution.
+        // Other value paths can still require inference for associated items.
+        if path.as_single_name_ref().is_some()
+            && path.syntax().parent().is_some_and(|node| ast::PathExpr::can_cast(node.kind()))
+            && let Some((resolution @ PathResolution::Local(_), _)) =
+                self.analyze_no_infer(path.syntax())?.resolve_path(self.db, path)
+        {
+            return Some((resolution, None));
+        }
         self.analyze(path.syntax())?.resolve_path(self.db, path)
     }
 
@@ -2074,7 +2088,9 @@ impl<'db> SemanticsImpl<'db> {
     }
 
     pub fn resolve_bind_pat_to_const(&self, pat: &ast::IdentPat) -> Option<ModuleDef> {
-        self.analyze(pat.syntax())?.resolve_bind_pat_to_const(self.db, pat)
+        // The lowered pattern and lexical value namespace determine whether a
+        // bare identifier is a constant or a binding.
+        self.analyze_no_infer(pat.syntax())?.resolve_bind_pat_to_const(self.db, pat)
     }
 
     pub fn record_literal_missing_fields(

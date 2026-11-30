@@ -1233,6 +1233,17 @@ impl<'a, 'db> FindUsages<'a, 'db> {
         name_ref: &ast::NameRef,
         sink: &mut dyn FnMut(EditionedFileId, FileReference) -> bool,
     ) -> bool {
+        // Module names in references occur as paths. Skip fields, method
+        // names, and shorthand bindings before their type-dependent lookup.
+        if matches!(self.def, Definition::Module(_))
+            && !name_ref
+                .syntax()
+                .parent()
+                .is_some_and(|node| ast::PathSegment::can_cast(node.kind()))
+        {
+            cov_mark::hit!(skip_non_path_module_reference_candidate);
+            return false;
+        }
         if self.is_excluded_name_ref(name_ref) {
             return false;
         }
@@ -1321,6 +1332,14 @@ impl<'a, 'db> FindUsages<'a, 'db> {
         name: &ast::Name,
         sink: &mut dyn FnMut(EditionedFileId, FileReference) -> bool,
     ) -> bool {
+        // Identifier patterns bind a local or refer to a value, so they
+        // cannot reference a module.
+        if matches!(self.def, Definition::Module(_))
+            && name.syntax().parent().is_some_and(|node| ast::IdentPat::can_cast(node.kind()))
+        {
+            cov_mark::hit!(skip_binding_module_reference_candidate);
+            return false;
+        }
         match NameClass::classify(self.sema, name) {
             Some(NameClass::PatFieldShorthand { local_def: _, field_ref, adt_subst: _ })
                 if matches!(

@@ -1188,6 +1188,8 @@ fn f() {
 
     #[test]
     fn test_find_all_refs_decl_module() {
+        cov_mark::check!(skip_non_path_module_reference_candidate);
+        cov_mark::check!(skip_binding_module_reference_candidate);
         check(
             r#"
 //- /lib.rs
@@ -1196,7 +1198,17 @@ mod foo$0;
 use foo::Foo;
 
 fn f() {
-    let i = Foo { n: 5 };
+    let foo = foo::Foo { n: 5 };
+    let renamed = foo;
+    let same_name = Other { foo: 0 };
+    let _ = same_name.foo;
+    same_name.foo();
+}
+
+struct Other { foo: u32 }
+
+impl Other {
+    fn foo(&self) {}
 }
 
 //- /foo.rs
@@ -1208,6 +1220,7 @@ pub struct Foo {
                 foo Module FileId(0) 0..8 4..7
 
                 FileId(0) 14..17 import
+                FileId(0) 48..51
             "#]],
         );
     }
