@@ -161,7 +161,7 @@ use std::{
     sync::Mutex,
 };
 
-use once_cell::sync::{Lazy, OnceCell};
+use std::sync::{LazyLock, OnceLock};
 
 const HELP: &str = "
 You can update all `expect!` tests by running:
@@ -479,7 +479,7 @@ struct Runtime {
     help_printed: bool,
     per_file: HashMap<&'static str, FileRuntime>,
 }
-static RT: Lazy<Mutex<Runtime>> = Lazy::new(Default::default);
+static RT: LazyLock<Mutex<Runtime>> = LazyLock::new(Default::default);
 
 impl Runtime {
     fn fail_expect(expect: &Expect, expected: &str, actual: &str) {
@@ -655,18 +655,20 @@ fn to_abs_ws_path(path: &Path) -> PathBuf {
         return path.to_owned();
     }
 
-    static WORKSPACE_ROOT: OnceCell<PathBuf> = OnceCell::new();
+    static WORKSPACE_ROOT: OnceLock<PathBuf> = OnceLock::new();
     WORKSPACE_ROOT
-        .get_or_try_init(|| {
+        .get_or_init(|| {
             // Until https://github.com/rust-lang/cargo/issues/3946 is resolved, this
             // is set with a hack like https://github.com/rust-lang/cargo/issues/3946#issuecomment-973132993
             if let Ok(workspace_root) = env::var("CARGO_WORKSPACE_DIR") {
-                return Ok(workspace_root.into());
+                return workspace_root.into();
             }
 
             // If a hack isn't used, we use a heuristic to find the "top-level" workspace.
             // This fails in some cases, see https://github.com/rust-analyzer/expect-test/issues/33
-            let my_manifest = env::var("CARGO_MANIFEST_DIR")?;
+            let Ok(my_manifest) = env::var("CARGO_MANIFEST_DIR") else {
+                panic!("No CARGO_MANIFEST_DIR env var and the path is relative: {}", path.display())
+            };
             let workspace_root = Path::new(&my_manifest)
                 .ancestors()
                 .filter(|it| it.join("Cargo.toml").exists())
@@ -674,10 +676,7 @@ fn to_abs_ws_path(path: &Path) -> PathBuf {
                 .unwrap()
                 .to_path_buf();
 
-            Ok(workspace_root)
-        })
-        .unwrap_or_else(|_: env::VarError| {
-            panic!("No CARGO_MANIFEST_DIR env var and the path is relative: {}", path.display())
+            workspace_root
         })
         .join(path)
 }
