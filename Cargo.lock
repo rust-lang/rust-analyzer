@@ -224,7 +224,7 @@ version = "0.0.0"
 dependencies = [
  "arbitrary",
  "cfg",
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "intern",
  "oorandom",
  "rustc-hash 2.1.2",
@@ -594,6 +594,8 @@ dependencies = [
 [[package]]
 name = "expect-test"
 version = "1.5.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "63af43ff4431e848fb47472a920f14fa71c24de13255a5692e93d4e90302acb0"
 dependencies = [
  "dissimilar",
  "once_cell",
@@ -601,12 +603,9 @@ dependencies = [
 
 [[package]]
 name = "expect-test"
-version = "1.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63af43ff4431e848fb47472a920f14fa71c24de13255a5692e93d4e90302acb0"
+version = "2.0.0-alpha"
 dependencies = [
  "dissimilar",
- "once_cell",
 ]
 
 [[package]]
@@ -813,7 +812,7 @@ dependencies = [
  "base-db",
  "cfg",
  "either",
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "hir-def",
  "hir-expand",
  "hir-ide",
@@ -849,7 +848,7 @@ dependencies = [
  "cov-mark",
  "drop_bomb",
  "either",
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "fst",
  "hir-expand",
  "indexmap",
@@ -883,7 +882,7 @@ dependencies = [
  "cfg",
  "cov-mark",
  "either",
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "intern",
  "itertools 0.15.0",
  "mbe",
@@ -908,7 +907,7 @@ dependencies = [
  "base-db",
  "cov-mark",
  "either",
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "hir-def",
  "hir-expand",
  "hir-ty",
@@ -1072,7 +1071,7 @@ dependencies = [
  "cov-mark",
  "dot",
  "either",
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "hir",
  "ide-assists",
  "ide-completion",
@@ -1105,7 +1104,7 @@ version = "0.0.0"
 dependencies = [
  "cov-mark",
  "either",
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "hir",
  "ide-db",
  "itertools 0.15.0",
@@ -1123,7 +1122,7 @@ version = "0.0.0"
 dependencies = [
  "base-db",
  "cov-mark",
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "hir",
  "ide-db",
  "itertools 0.15.0",
@@ -1146,7 +1145,7 @@ dependencies = [
  "cov-mark",
  "crossbeam-channel",
  "either",
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "fst",
  "hir",
  "itertools 0.15.0",
@@ -1177,7 +1176,7 @@ dependencies = [
  "cfg",
  "cov-mark",
  "either",
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "hir",
  "ide-db",
  "itertools 0.15.0",
@@ -1196,7 +1195,7 @@ name = "ide-ssr"
 version = "0.0.0"
 dependencies = [
  "cov-mark",
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "hir",
  "ide-db",
  "itertools 0.15.0",
@@ -1517,7 +1516,7 @@ dependencies = [
  "arrayvec",
  "bitflags",
  "cov-mark",
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "intern",
  "parser",
  "ra-ap-rustc_lexer",
@@ -1794,7 +1793,7 @@ version = "0.0.0"
 dependencies = [
  "drop_bomb",
  "edition",
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "ra-ap-rustc_lexer",
  "rustc-literal-escaper",
  "stdx",
@@ -1963,7 +1962,7 @@ dependencies = [
 name = "proc-macro-srv"
 version = "0.0.0"
 dependencies = [
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "intern",
  "line-index 0.1.2 (registry+https://github.com/rust-lang/crates.io-index)",
  "paths",
@@ -1980,7 +1979,7 @@ name = "proc-macro-srv-cli"
 version = "0.0.0"
 dependencies = [
  "clap",
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "intern",
  "paths",
  "proc-macro-api",
@@ -2036,7 +2035,7 @@ dependencies = [
  "base-db",
  "cargo_metadata",
  "cfg",
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "intern",
  "itertools 0.15.0",
  "la-arena 0.3.1 (registry+https://github.com/rust-lang/crates.io-index)",
@@ -2408,7 +2407,7 @@ dependencies = [
  "dhat",
  "dirs",
  "dissimilar",
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "gen-lsp-types",
  "hir",
  "hir-def",
@@ -2810,7 +2809,7 @@ name = "syntax"
 version = "0.0.0"
 dependencies = [
  "either",
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "itertools 0.15.0",
  "parser",
  "ra-ap-rustc_lexer",
@@ -2833,7 +2832,7 @@ dependencies = [
 name = "syntax-bridge"
 version = "0.0.0"
 dependencies = [
- "expect-test 1.5.1 (registry+https://github.com/rust-lang/crates.io-index)",
+ "expect-test 1.5.1",
  "intern",
  "parser",
  "rustc-hash 2.1.2",
