@@ -130,38 +130,31 @@
 //!
 //! # Maintenance status
 //!
-//! The main customer of this library is rust-analyzer. The library is  stable,
-//! it is planned to not release any major versions past 1.0.
+//! The main customer of this library is rust-analyzer. The library is stable,
+//! it is planned to not release any major versions past 2.0.
+//!
+//! 1.0 is also usable well, but it has a bug when enabling path remapping.
 //!
 //! ## Minimal Supported Rust Version
 //!
-//! This crate's minimum supported `rustc` version is `1.60.0`. MSRV is updated
+//! This crate's minimum supported `rustc` version is `1.88.0`. MSRV is updated
 //! conservatively, supporting roughly 10 minor versions of `rustc`. MSRV bump
 //! is not considered semver breaking, but will require at least minor version
 //! bump.
 
-// FIXME: fix the lints
-#![expect(mismatched_lifetime_syntaxes)]
-#![expect(elided_lifetimes_in_paths)]
-#![expect(
-    clippy::disallowed_types,
-    clippy::print_stdout,
-    clippy::test_attr_in_doctest,
-    clippy::skip_while_next,
-    clippy::str_to_string
-)]
+#![expect(clippy::test_attr_in_doctest, reason = "this is a demonstration")]
 
 use std::{
     collections::HashMap,
     convert::TryInto,
-    env, fmt, fs, mem,
+    env, fmt, fs, io, mem,
     ops::Range,
     panic,
     path::{Path, PathBuf},
     sync::Mutex,
 };
 
-use std::sync::{LazyLock, OnceLock};
+use std::sync::LazyLock;
 
 const HELP: &str = "
 You can update all `expect!` tests by running:
@@ -171,8 +164,13 @@ You can update all `expect!` tests by running:
 To update a single test, place the cursor on `expect` token and use `run` feature of rust-analyzer.
 ";
 
-fn update_expect() -> bool {
-    env::var("UPDATE_EXPECT").is_ok()
+static UPDATE_EXPECT: LazyLock<bool> = LazyLock::new(|| env::var("UPDATE_EXPECT").is_ok());
+
+#[doc(hidden)]
+pub mod __private {
+    pub use std::{column, line, path::PathBuf};
+
+    pub use expect_test_macros::file_path;
 }
 
 /// Creates an instance of `Expect` from string literal:
@@ -189,17 +187,12 @@ fn update_expect() -> bool {
 #[macro_export]
 macro_rules! expect {
     [$data:literal] => { $crate::expect![[$data]] };
-    [[$data:literal]] => {$crate::Expect {
-        position: $crate::Position {
-            file: file!(),
-            line: line!(),
-            column: column!(),
-        },
-        data: $data,
-        indent: true,
-    }};
-    [] => { $crate::expect![[""]] };
-    [[]] => { $crate::expect![[""]] };
+    [[$data:literal]] => { $crate::Expect::new_inline(
+        $crate::__private::file_path!($data),
+        $crate::__private::line!(),
+        $crate::__private::column!(),
+        $data,
+    ) };
 }
 
 /// Creates an instance of `ExpectFile` from relative or absolute path:
@@ -210,41 +203,115 @@ macro_rules! expect {
 /// ```
 #[macro_export]
 macro_rules! expect_file {
-    [$path:expr] => {$crate::ExpectFile {
-        path: std::path::PathBuf::from($path),
-        position: file!(),
-    }};
+    [$path:expr] => { $crate::Expect::new_file(
+        $crate::__private::file_path!($path),
+        $crate::__private::PathBuf::from($path),
+    ) };
 }
 
 /// Self-updating string literal.
 #[derive(Debug)]
 pub struct Expect {
-    #[doc(hidden)]
-    pub position: Position,
-    #[doc(hidden)]
-    pub data: &'static str,
-    #[doc(hidden)]
-    pub indent: bool,
+    inner: Option<ExpectInner>,
 }
 
-/// Self-updating file.
+impl Expect {
+    /// Checks if this expect is equal to `actual`.
+    #[track_caller]
+    pub fn assert_eq(&self, actual: &str) {
+        let Some(inner) = &self.inner else {
+            // Fail hard - `expect-test` is used for testing, and a loudly failing test is better than a silently succeeding one.
+            panic!("`expect![]` cannot determine the path of the current Rust file");
+        };
+        let trimmed = inner.trimmed().expect("failed to read `expect_file![]`");
+        if trimmed == actual {
+            return;
+        }
+        Runtime::fail_expect(inner, &trimmed, actual);
+    }
+
+    /// Checks if this expect is equal to `format!("{:#?}", actual)`.
+    #[track_caller]
+    pub fn assert_debug_eq(&self, actual: &impl fmt::Debug) {
+        let actual = format!("{:#?}\n", actual);
+        self.assert_eq(&actual)
+    }
+
+    /// If `true` (default), in-place update will indent the string literal for inline expectations (but not for [`expect_file!`]).
+    pub fn indent(&mut self, yes: bool) {
+        match &mut self.inner {
+            Some(ExpectInner::Inline(ExpectInline { indent, .. })) => *indent = yes,
+            Some(ExpectInner::File(_)) | None => {}
+        }
+    }
+
+    /// Returns the content of this expect, if available.
+    ///
+    /// It is not specified precisely when this will return `None`.
+    pub fn data(&self) -> Option<String> {
+        self.inner.as_ref()?.data().ok()
+    }
+
+    #[doc(hidden)]
+    pub fn new_inline(
+        rust_file: Option<&'static str>,
+        line: u32,
+        column: u32,
+        data: &'static str,
+    ) -> Self {
+        let Some(rust_file) = rust_file else {
+            return Self { inner: None };
+        };
+        Self {
+            inner: Some(ExpectInner::Inline(ExpectInline {
+                position: Position { file: rust_file, line, column },
+                data,
+                indent: true,
+            })),
+        }
+    }
+
+    #[doc(hidden)]
+    pub fn new_file(rust_file: Option<&'static str>, relative_path: PathBuf) -> Self {
+        let Some(rust_file) = rust_file else {
+            return Self { inner: None };
+        };
+        Self {
+            inner: Some(ExpectInner::File(ExpectFile {
+                rust_file_dir: Path::new(rust_file)
+                    .parent()
+                    .expect("rust file has no parent directory?"),
+                relative_path,
+            })),
+        }
+    }
+}
+
 #[derive(Debug)]
-pub struct ExpectFile {
-    #[doc(hidden)]
-    pub path: PathBuf,
-    #[doc(hidden)]
-    pub position: &'static str,
+enum ExpectInner {
+    Inline(ExpectInline),
+    File(ExpectFile),
+}
+
+#[derive(Debug)]
+struct ExpectInline {
+    position: Position,
+    data: &'static str,
+    indent: bool,
 }
 
 /// Position of original `expect!` in the source file.
 #[derive(Debug)]
-pub struct Position {
-    #[doc(hidden)]
-    pub file: &'static str,
-    #[doc(hidden)]
-    pub line: u32,
-    #[doc(hidden)]
-    pub column: u32,
+struct Position {
+    file: &'static str,
+    line: u32,
+    column: u32,
+}
+
+#[derive(Debug)]
+struct ExpectFile {
+    rust_file_dir: &'static Path,
+    relative_path: PathBuf,
 }
 
 impl fmt::Display for Position {
@@ -287,37 +354,45 @@ impl StrLitKind {
     }
 }
 
-impl Expect {
-    /// Checks if this expect is equal to `actual`.
-    pub fn assert_eq(&self, actual: &str) {
-        let trimmed = self.trimmed();
-        if trimmed == actual {
-            return;
+impl ExpectInner {
+    fn data(&self) -> io::Result<String> {
+        match self {
+            &ExpectInner::Inline(ExpectInline { data, .. }) => Ok(data.to_owned()),
+            ExpectInner::File(expect) => expect.read(),
         }
-        Runtime::fail_expect(self, &trimmed, actual);
-    }
-    /// Checks if this expect is equal to `format!("{:#?}", actual)`.
-    pub fn assert_debug_eq(&self, actual: &impl fmt::Debug) {
-        let actual = format!("{:#?}\n", actual);
-        self.assert_eq(&actual)
-    }
-    /// If `true` (default), in-place update will indent the string literal.
-    pub fn indent(&mut self, yes: bool) {
-        self.indent = yes;
     }
 
-    /// Returns the content of this expect.
-    pub fn data(&self) -> &str {
-        self.data
-    }
-
-    fn trimmed(&self) -> String {
-        if !self.data.contains('\n') {
-            return self.data.to_string();
+    fn trimmed(&self) -> io::Result<String> {
+        match self {
+            &ExpectInner::Inline(ExpectInline { data, .. }) => {
+                if !data.contains('\n') {
+                    return Ok(data.to_owned());
+                }
+                Ok(trim_indent(data))
+            }
+            ExpectInner::File(expect) => expect.read(),
         }
-        trim_indent(self.data)
     }
 
+    fn display_position(&self) -> String {
+        match self {
+            ExpectInner::Inline(ExpectInline { position, .. }) => format!("{position}"),
+            ExpectInner::File(file) => file.path().display().to_string(),
+        }
+    }
+}
+
+impl ExpectFile {
+    fn path(&self) -> PathBuf {
+        self.rust_file_dir.join(&self.relative_path)
+    }
+
+    fn read(&self) -> io::Result<String> {
+        fs::read_to_string(self.path()).map(|data| data.replace("\r\n", "\n"))
+    }
+}
+
+impl ExpectInline {
     fn locate(&self, file: &str) -> Location {
         let mut target_line = None;
         let mut line_start = 0;
@@ -338,8 +413,7 @@ impl Expect {
                     .skip(1) // !
                     .skip_while(|&(_, c)| c.is_whitespace())
                     .skip(1) // [({
-                    .skip_while(|&(_, c)| c.is_whitespace())
-                    .next()
+                    .find(|&(_, c)| !c.is_whitespace())
                     .expect("Failed to parse macro invocation")
                     .0;
 
@@ -443,37 +517,6 @@ fn find_str_lit_len(str_lit_to_eof: &str) -> Option<usize> {
     Some(str_lit_to_eof.len() - s.as_str().len())
 }
 
-impl ExpectFile {
-    /// Checks if file contents is equal to `actual`.
-    pub fn assert_eq(&self, actual: &str) {
-        let expected = self.data();
-        if actual == expected {
-            return;
-        }
-        Runtime::fail_file(self, &expected, actual);
-    }
-    /// Checks if file contents is equal to `format!("{:#?}", actual)`.
-    pub fn assert_debug_eq(&self, actual: &impl fmt::Debug) {
-        let actual = format!("{:#?}\n", actual);
-        self.assert_eq(&actual)
-    }
-    /// Returns the content of this expect.
-    pub fn data(&self) -> String {
-        fs::read_to_string(self.abs_path()).unwrap_or_default().replace("\r\n", "\n")
-    }
-    fn write(&self, contents: &str) {
-        fs::write(self.abs_path(), contents).unwrap()
-    }
-    fn abs_path(&self) -> PathBuf {
-        if self.path.is_absolute() {
-            self.path.to_owned()
-        } else {
-            let dir = Path::new(self.position).parent().unwrap();
-            to_abs_ws_path(&dir.join(&self.path))
-        }
-    }
-}
-
 #[derive(Default)]
 struct Runtime {
     help_printed: bool,
@@ -482,27 +525,28 @@ struct Runtime {
 static RT: LazyLock<Mutex<Runtime>> = LazyLock::new(Default::default);
 
 impl Runtime {
-    fn fail_expect(expect: &Expect, expected: &str, actual: &str) {
+    #[track_caller]
+    fn fail_expect(expect: &ExpectInner, expected: &str, actual: &str) {
         let mut rt = RT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if update_expect() {
-            println!("\x1b[1m\x1b[92mupdating\x1b[0m: {}", expect.position);
-            rt.per_file
-                .entry(expect.position.file)
-                .or_insert_with(|| FileRuntime::new(expect))
-                .update(expect, actual);
+        if *UPDATE_EXPECT {
+            println!("\x1b[1m\x1b[92mupdating\x1b[0m: {}", expect.display_position());
+            match expect {
+                ExpectInner::Inline(expect) => {
+                    rt.per_file
+                        .entry(expect.position.file)
+                        .or_insert_with(|| FileRuntime::new(expect.position.file))
+                        .update(expect, actual);
+                }
+                ExpectInner::File(file) => {
+                    fs::write(file.path(), actual).expect("failed to update `expect_file![]`");
+                }
+            }
             return;
         }
-        rt.panic(expect.position.to_string(), expected, actual);
+        rt.panic(expect.display_position(), expected, actual);
     }
-    fn fail_file(expect: &ExpectFile, expected: &str, actual: &str) {
-        let mut rt = RT.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if update_expect() {
-            println!("\x1b[1m\x1b[92mupdating\x1b[0m: {}", expect.path.display());
-            expect.write(actual);
-            return;
-        }
-        rt.panic(expect.path.display().to_string(), expected, actual);
-    }
+
+    #[track_caller]
     fn panic(&mut self, position: String, expected: &str, actual: &str) {
         let print_help = !mem::replace(&mut self.help_printed, true);
         let help = if print_help { HELP } else { "" };
@@ -541,24 +585,23 @@ impl Runtime {
 }
 
 struct FileRuntime {
-    path: PathBuf,
+    path: &'static str,
     original_text: String,
     patchwork: Patchwork,
 }
 
 impl FileRuntime {
-    fn new(expect: &Expect) -> FileRuntime {
-        let path = to_abs_ws_path(Path::new(expect.position.file));
-        let original_text = fs::read_to_string(&path).unwrap();
+    fn new(path: &'static str) -> FileRuntime {
+        let original_text = fs::read_to_string(path).unwrap();
         let patchwork = Patchwork::new(original_text.clone());
         FileRuntime { path, original_text, patchwork }
     }
-    fn update(&mut self, expect: &Expect, actual: &str) {
+    fn update(&mut self, expect: &ExpectInline, actual: &str) {
         let loc = expect.locate(&self.original_text);
         let desired_indent = if expect.indent { Some(loc.line_indent) } else { None };
         let patch = format_patch(desired_indent, actual);
         self.patchwork.patch(loc.literal_range, &patch);
-        fs::write(&self.path, &self.patchwork.text).unwrap()
+        fs::write(self.path, &self.patchwork.text).unwrap()
     }
 }
 
@@ -629,56 +672,24 @@ fn format_patch(desired_indent: Option<usize>, patch: &str) -> String {
     }
     let mut final_newline = false;
     for line in lines_with_ends(patch) {
-        if is_multiline && !line.trim().is_empty() {
-            if let Some(indent) = &indent {
-                buf.push_str(indent);
-                buf.push_str("    ");
-            }
+        if is_multiline
+            && !line.trim().is_empty()
+            && let Some(indent) = &indent
+        {
+            buf.push_str(indent);
+            buf.push_str("    ");
         }
         buf.push_str(line);
         final_newline = line.ends_with('\n');
     }
-    if final_newline {
-        if let Some(indent) = &indent {
-            buf.push_str(indent);
-        }
+    if final_newline && let Some(indent) = &indent {
+        buf.push_str(indent);
     }
     lit_kind.write_end(&mut buf).unwrap();
     if matches!(lit_kind, StrLitKind::Raw(_)) {
         buf.push(']');
     }
     buf
-}
-
-fn to_abs_ws_path(path: &Path) -> PathBuf {
-    if path.is_absolute() {
-        return path.to_owned();
-    }
-
-    static WORKSPACE_ROOT: OnceLock<PathBuf> = OnceLock::new();
-    WORKSPACE_ROOT
-        .get_or_init(|| {
-            // Until https://github.com/rust-lang/cargo/issues/3946 is resolved, this
-            // is set with a hack like https://github.com/rust-lang/cargo/issues/3946#issuecomment-973132993
-            if let Ok(workspace_root) = env::var("CARGO_WORKSPACE_DIR") {
-                return workspace_root.into();
-            }
-
-            // If a hack isn't used, we use a heuristic to find the "top-level" workspace.
-            // This fails in some cases, see https://github.com/rust-analyzer/expect-test/issues/33
-            let Ok(my_manifest) = env::var("CARGO_MANIFEST_DIR") else {
-                panic!("No CARGO_MANIFEST_DIR env var and the path is relative: {}", path.display())
-            };
-            let workspace_root = Path::new(&my_manifest)
-                .ancestors()
-                .filter(|it| it.join("Cargo.toml").exists())
-                .last()
-                .unwrap()
-                .to_path_buf();
-
-            workspace_root
-        })
-        .join(path)
 }
 
 fn trim_indent(mut text: &str) -> String {
@@ -695,17 +706,13 @@ fn trim_indent(mut text: &str) -> String {
     lines_with_ends(text)
         .map(
             |line| {
-                if line.len() <= indent {
-                    line.trim_start_matches(' ')
-                } else {
-                    &line[indent..]
-                }
+                if line.len() <= indent { line.trim_start_matches(' ') } else { &line[indent..] }
             },
         )
         .collect()
 }
 
-fn lines_with_ends(text: &str) -> LinesWithEnds {
+fn lines_with_ends(text: &str) -> LinesWithEnds<'_> {
     LinesWithEnds { text }
 }
 

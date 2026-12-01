@@ -1,5 +1,5 @@
 [workspace]
-members = ["xtask/", "lib/*", "lib/ungrammar/ungrammar2json", "crates/*"]
+members = ["xtask/", "lib/*", "lib/expect-test/expect-test-macros", "lib/ungrammar/ungrammar2json", "crates/*"]
 exclude = ["crates/proc-macro-srv/proc-macro-test/imp"]
 resolver = "2"
 
