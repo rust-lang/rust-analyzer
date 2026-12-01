@@ -228,7 +228,6 @@ type_complexity = "allow"
 wrong_self_convention = "allow"
 
 ## warn at following lints
-# CI raises these to deny
 dbg_macro = "warn"
 todo = "warn"
 print_stdout = "warn"
