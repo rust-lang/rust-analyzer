@@ -606,7 +606,12 @@ name = "expect-test"
 version = "2.0.0-alpha"
 dependencies = [
  "dissimilar",
+ "expect-test-macros",
 ]
+
+[[package]]
+name = "expect-test-macros"
+version = "2.0.0-alpha"
 
 [[package]]
 name = "fastrand"

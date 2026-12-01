@@ -7,13 +7,16 @@ categories = ["development-tools::testing"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/rust-lang/rust-analyzer/tree/master/lib/expect-test"
 authors = ["rust-analyzer developers"]
-edition = "2018"
+edition = "2024"
 rust-version = "1.88.0"
 
 exclude = ["./github", "bors.toml", "rustfmt.toml"]
 
 [dependencies]
+expect-test-macros = { path = "./expect-test-macros" }
 dissimilar = "1"
 
-[lints]
-workspace = true
+# Do not inherit workspace.lints, the constraints of rust-analyzer don't make sense here.
+[lints.clippy]
+disallowed_types = "allow"
+print_stdout = "allow"
