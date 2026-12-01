@@ -36,7 +36,17 @@ pub(crate) fn matching_brace(file: &SourceFile, offset: TextSize) -> Option<Text
             .children_with_tokens()
             .filter_map(|it| it.into_token())
             .find(|node| node.kind() == matching_kind && node != &brace_token)?;
-        Some(matching_node.text_range().start())
+        // When the matching brace is a *closing* brace, place the cursor just
+        // *after* it (its `end()`), so that repeatedly invoking "find matching
+        // brace" toggles cleanly between the two ends of the pair. Opening
+        // braces keep using `start()`. See rust-analyzer#1942.
+        let range = matching_node.text_range();
+        let offset = if matches!(matching_kind, T!['}'] | T![']'] | T![')'] | T![>]) {
+            range.end()
+        } else {
+            range.start()
+        };
+        Some(offset)
     } else {
         // when the offset is not at a brace, find first parent
         current.last()?.parent_ancestors().find_map(|x| {
@@ -70,6 +80,10 @@ mod tests {
         }
 
         do_check("struct Foo { a: i32, }$0", "struct Foo $0{ a: i32, }");
+        // open brace -> close brace must land *after* the closing brace (#1942)
+        do_check("struct Foo {$0 a: i32, }", "struct Foo { a: i32, }$0");
+        do_check("fn f() {$0 }", "fn f() { }$0");
+        do_check("fn f() { g($0); }", "fn f() { g()$0; }");
         do_check("fn main() { |x: i32|$0 x * 2;}", "fn main() { $0|x: i32| x * 2;}");
         do_check("fn main() { $0|x: i32| x * 2;}", "fn main() { |x: i32$0| x * 2;}");
         do_check(
