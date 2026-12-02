@@ -574,8 +574,9 @@ pub(super) fn famous_types<'a, 'lt, 'db, DB: HirDatabase>(
     lookup: &'lt mut LookupTable<'db>,
 ) -> impl Iterator<Item = Expr<'db>> + use<'a, 'db, 'lt, DB> {
     let db = ctx.sema.db;
-    let bool_ty = BuiltinType::bool().ty(db);
-    let unit_ty = Type::new_unit(db);
+    let krate = ctx.scope.krate();
+    let bool_ty = BuiltinType::bool().ty(db, krate);
+    let unit_ty = Type::new_unit(db, krate);
     [
         Expr::FamousType { ty: bool_ty.clone(), value: "true" },
         Expr::FamousType { ty: bool_ty, value: "false" },
