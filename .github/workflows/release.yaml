@@ -12,6 +12,8 @@ on:
 
 permissions: {}
 
+cache-mode: none
+
 env:
   CARGO_INCREMENTAL: 0
   CARGO_NET_RETRY: 10
