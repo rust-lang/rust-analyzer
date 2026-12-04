@@ -5,6 +5,8 @@ on:
   schedule:
     - cron: '50 23 * * 6'
 
+permissions: {}
+
 defaults:
   run:
     shell: bash
