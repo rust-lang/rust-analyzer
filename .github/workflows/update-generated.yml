@@ -34,6 +34,8 @@ jobs:
       - uses: actions/create-github-app-token@f8d387b68d61c58ab83c6c016672934102569859 # v3.0.0
         id: app-token
         with:
+          permission-contents: write # Required by `peter-evans/create-pull-request` for https://docs.github.com/en/rest/git/blobs?apiVersion=2026-03-10#create-a-blob
+          permission-pull-requests: write # Required by `peter-evans/create-pull-request` for https://docs.github.com/en/rest/pulls/pulls?apiVersion=2026-03-10#create-a-pull-request
           app-id: ${{ vars.APP_CLIENT_ID }}
           private-key: ${{ secrets.APP_PRIVATE_KEY }}
 
