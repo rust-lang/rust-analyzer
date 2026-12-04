@@ -4672,9 +4672,9 @@ fn main() {
 enum Foo { V1, V2, V3 }
 fn foo(value: Foo) {
     match value {
-        V1 => 1,
+        Foo::V1 => 1,
         $0
-        V2 => 1,
+        Foo::V2 => 1,
     }
 }
 "#,
