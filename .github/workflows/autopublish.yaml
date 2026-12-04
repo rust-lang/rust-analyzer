@@ -9,6 +9,8 @@ on:
     branches:
       - release
 
+permissions: {}
+
 jobs:
   publish:
     if: ${{ github.repository == 'rust-lang/rust-analyzer' || github.event_name == 'workflow_dispatch' }}
