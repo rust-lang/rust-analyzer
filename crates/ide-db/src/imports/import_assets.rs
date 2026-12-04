@@ -830,7 +830,7 @@ fn trait_applicable_items<'db>(
                     crates.push((adt.krate(db).into(), fingerprint));
                 }
                 // Always include environment crate
-                crates.push((ty.krate(db)?, fingerprint));
+                crates.push((ty.krate(db)?.base(), fingerprint));
                 Some(crates)
             })
             .flatten()

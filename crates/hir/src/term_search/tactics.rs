@@ -576,7 +576,7 @@ pub(super) fn famous_types<'a, 'lt, 'db, DB: HirDatabase>(
     let db = ctx.sema.db;
     let krate = ctx.scope.krate();
     let bool_ty = BuiltinType::bool().ty(db, krate);
-    let unit_ty = Type::new_unit(db, krate);
+    let unit_ty = Type::new_unit(db);
     [
         Expr::FamousType { ty: bool_ty.clone(), value: "true" },
         Expr::FamousType { ty: bool_ty, value: "false" },

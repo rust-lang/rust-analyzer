@@ -1839,7 +1839,8 @@ impl<'db> SemanticsImpl<'db> {
             },
         );
         assert!(subst.next().is_none(), "too many subst");
-        Some(match self.db.lookup_impl_method(env.param_env(self.db)?, func, substs).0 {
+        let krate = env.self_crate_or(self.db, trait_);
+        Some(match self.db.lookup_impl_method(env.param_env(self.db, krate), func, substs).0 {
             Either::Left(it) => it.into(),
             Either::Right((impl_, method)) => {
                 Function { id: AnyFunctionId::BuiltinDeriveImplMethod { method, impl_ } }

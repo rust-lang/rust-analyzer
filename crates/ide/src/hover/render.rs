@@ -1081,7 +1081,7 @@ fn closure_ty(
     let mut markup = format!("```rust\n{}\n```", c.display_with_impl(sema.db, display_target));
 
     if let Some(krate) = original.krate(sema.db)
-        && let Some(trait_) = c.fn_trait(sema.db).get_id(sema.db, krate.into())
+        && let Some(trait_) = c.fn_trait(sema.db).get_id(sema.db, krate)
     {
         push_new_def(trait_.into())
     }

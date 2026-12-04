@@ -556,7 +556,6 @@ fn notable_traits<'db>(
     let Some(krate) = ty.krate(db) else {
         return Vec::new();
     };
-    let krate: hir::Crate = krate.into();
     krate
         .notable_traits_in_deps(db)
         .filter_map(move |&trait_| {
@@ -713,7 +712,7 @@ fn walk_and_push_ty(
         } else if let Some(tp) = t.as_type_param(db)
             && let Some(krate) = t.krate(db)
         {
-            let sized_trait = hir::Trait::lang(db, krate.into(), hir::LangItem::Sized);
+            let sized_trait = hir::Trait::lang(db, krate, hir::LangItem::Sized);
             tp.trait_bounds(db)
                 .into_iter()
                 .filter(|&it| Some(it) != sized_trait)

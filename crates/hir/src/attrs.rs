@@ -488,8 +488,8 @@ fn resolve_impl_trait_item<'db>(
     name: &Name,
     ns: Option<Namespace>,
 ) -> Option<DocLinkDef> {
-    let krate = ty.krate(db).unwrap_or_else(|| resolver.krate());
-    let param_env = ty.param_env(db)?;
+    let krate = ty.krate(db).map(Into::into).unwrap_or_else(|| resolver.krate());
+    let param_env = ty.param_env(db, krate.into());
     let traits_in_scope = resolver.traits_in_scope(db);
 
     // `ty.iterate_path_candidates()` require a scope, which is not available when resolving
