@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
+      id-token: write # Required by `rust-lang/crates-io-auth-action` to get an OIDC token.
     environment: publish-auto
     steps:
       - name: Checkout repository
