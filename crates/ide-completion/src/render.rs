@@ -4666,6 +4666,28 @@ fn main() {
     }
 
     #[test]
+    fn match_arm_relevance() {
+        check_relevance(
+            r#"
+enum Foo { V1, V2, V3 }
+fn foo(value: Foo) {
+    match value {
+        Foo::V1 => 1,
+        $0
+        Foo::V2 => 1,
+    }
+}
+"#,
+            expect![[r#"
+                bn Foo::V3 Foo::V3$0 [type+missing]
+                bn Foo::V1 Foo::V1$0 [type]
+                bn Foo::V2 Foo::V2$0 [type]
+                en Foo  []
+            "#]],
+        );
+    }
+
+    #[test]
     fn completes_struct_with_raw_identifier() {
         check_edit(
             "type",
