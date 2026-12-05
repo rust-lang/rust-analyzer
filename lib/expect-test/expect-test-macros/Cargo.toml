@@ -1,0 +1,14 @@
+[package]
+name = "expect-test-macros"
+version = "2.0.0-alpha"
+description = "Helper macros for expect-test. This crate's API is unstable."
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/rust-lang/rust-analyzer/tree/master/lib/expect-test"
+authors = ["rust-analyzer developers"]
+edition = "2024"
+rust-version = "1.88.0"
+
+[lib]
+proc-macro = true
+
+[lints]
