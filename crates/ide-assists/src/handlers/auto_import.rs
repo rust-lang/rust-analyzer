@@ -1645,6 +1645,163 @@ use foo::Foo;
     }
 
     #[test]
+    fn trait_shadow_by_prelude_derive_macro() {
+        check_assist(
+            auto_import,
+            r#"
+//- minicore: fmt
+struct Foo;
+impl Debug$0 for Foo {}
+"#,
+            r#"
+use core::fmt::Debug;
+
+struct Foo;
+impl Debug for Foo {}
+"#,
+        );
+    }
+
+    #[test]
+    fn not_applicable_for_imported_trait_shadowing_derive_macro() {
+        check_assist_not_applicable(
+            auto_import,
+            r#"
+//- minicore: fmt
+use core::fmt::Debug;
+
+struct Foo;
+impl Debug$0 for Foo{}
+        "#,
+        );
+    }
+
+    #[test]
+    fn not_applicable_for_local_shadowing_importable_item() {
+        check_assist_not_applicable(
+            auto_import,
+            r#"
+mod m {
+    pub fn x() {}
+}
+
+fn f() {
+    let x = 1;
+    x$0;
+}
+        "#,
+        );
+    }
+
+    #[test]
+    fn not_applicable_for_inherent_assoc_fn_with_same_name_trait_fn() {
+        check_assist_not_applicable(
+            auto_import,
+            r#"
+mod m {
+    pub trait Constructor {
+        fn new() -> Self;
+    }
+
+    impl Constructor for super::Foo {
+        fn new() -> Self {
+            super::Foo
+        }
+    }
+}
+
+struct Foo;
+impl Foo {
+    fn new() -> Foo {
+        Foo
+    }
+}
+
+fn f() {
+    Foo::new$0();
+}
+        "#,
+        );
+    }
+
+    #[test]
+    fn macro_import_when_fn_with_same_name_in_scope() {
+        check_assist(
+            auto_import,
+            r#"
+//- /lib.rs crate:macro_crate
+#[macro_export]
+macro_rules! foo {
+    () => {};
+}
+
+//- /main.rs crate:main deps:macro_crate
+fn foo() {}
+
+fn main() {
+    $0foo!();
+}
+        "#,
+            r#"
+use macro_crate::foo;
+
+fn foo() {}
+
+fn main() {
+    foo!();
+}
+        "#,
+        );
+    }
+
+    #[test]
+    fn not_applicable_for_imported_macro_when_fn_with_same_name_in_scope() {
+        check_assist_not_applicable(
+            auto_import,
+            r#"
+//- /lib.rs crate:macro_crate
+#[macro_export]
+macro_rules! foo {
+    () => {};
+}
+
+//- /main.rs crate:main deps:macro_crate
+use macro_crate::foo;
+
+fn foo() {}
+
+fn main() {
+    $0foo!();
+}
+        "#,
+        );
+    }
+
+    #[test]
+    fn not_applicable_for_resolved_type_alias_in_record_expr() {
+        check_assist_not_applicable(
+            auto_import,
+            r#"
+mod m {
+    pub struct A {
+        pub x:i32
+    }
+}
+
+struct Foo {
+    x: i32,
+}
+
+type A = Foo;
+
+fn f() {
+    A$0 { x: 1 };
+}
+"#,
+        );
+    }
+
+    #[test]
     fn not_applicable_in_non_start_use() {
         check_assist_not_applicable(
             auto_import,

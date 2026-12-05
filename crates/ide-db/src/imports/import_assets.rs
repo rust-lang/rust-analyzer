@@ -4,8 +4,8 @@ use std::{convert::Infallible, ops::ControlFlow};
 
 use hir::{
     AsAssocItem, AssocItem, AssocItemContainer, Complete, Crate, FindPathConfig, HasCrate,
-    ItemInNs, ModPath, Module, ModuleDef, Name, PathResolution, PrefixKind, ScopeDef, Semantics,
-    SemanticsScope, Trait, Type,
+    ItemInNs, ModPath, Module, ModuleDef, Name, PathResolution, PathResolutionPerNs, PrefixKind,
+    ScopeDef, Semantics, SemanticsScope, Trait, Type,
 };
 use itertools::Itertools;
 use parser::SyntaxKind;
@@ -159,6 +159,27 @@ impl PathDefinitionKinds {
             result.type_namespace = true;
         }
         result
+    }
+
+    /// Whether a path resolving to `item` is already valid here, i.e. needs no import.
+    fn includes_namespace_of(&self, db: &RootDatabase, item: ItemInNs) -> bool {
+        match item {
+            ItemInNs::Types(_) => {
+                self.modules
+                    || self.type_namespace
+                    || self.records
+                    || self.tuple_structs
+                    || self.structs_and_consts
+            }
+            ItemInNs::Values(_) => self.value_namespace || self.structs_and_consts,
+            ItemInNs::Macros(it) => {
+                if it.is_fn_like(db) {
+                    self.bang_macros
+                } else {
+                    self.attr_macros
+                }
+            }
+        }
     }
 }
 
@@ -975,8 +996,34 @@ impl<'db> ImportCandidate<'db> {
     }
 
     fn for_regular_path(sema: &Semantics<'db, RootDatabase>, path: &ast::Path) -> Option<Self> {
-        if sema.resolve_path(path).is_some() {
-            return None;
+        match sema.resolve_path(path) {
+            Some(PathResolution::Def(def)) => {
+                let kinds = PathDefinitionKinds::deduce_from_path(path, true);
+                let fits = |res: Option<PathResolution<'_>>| match res {
+                    Some(PathResolution::Def(module_def)) => {
+                        kinds.includes_namespace_of(sema.db, module_def.into())
+                    }
+                    // Locals, generic params, `Self` etc. cannot be imported.
+                    Some(_) => true,
+                    None => false,
+                };
+
+                if fits(Some(PathResolution::Def(def))) {
+                    return None;
+                }
+
+                // We need to resolve the path based on which namespace would make sense in the
+                // path. `resolve_path` could resolve an item from a different namespace hence a
+                // per-ns call is required to determine best fit.
+                if let Some(resolved_path) = sema.resolve_path_per_ns(path) {
+                    let PathResolutionPerNs { type_ns, value_ns, macro_ns } = resolved_path;
+                    if fits(type_ns) || fits(value_ns) || fits(macro_ns) {
+                        return None;
+                    }
+                }
+            }
+            Some(_) => return None,
+            None => {}
         }
         let after = std::iter::successors(path.parent_path(), |it| it.parent_path())
             .map(|seg| seg.segment()?.name_ref().map(|name| Name::new_root(name.text())))
