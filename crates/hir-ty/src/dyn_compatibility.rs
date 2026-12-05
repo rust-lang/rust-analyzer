@@ -638,8 +638,10 @@ fn receiver_is_dispatchable<'db>(
         parent: trait_def_id.into(),
         local_id: LocalTypeOrConstParamId::from_raw(la_arena::RawIdx::from_u32(0)),
     });
-    let self_param_ty =
-        Ty::new(interner, rustc_type_ir::TyKind::Param(ParamTy { index: 0, id: self_param_id }));
+    let self_param_ty = Ty::new(
+        interner,
+        rustc_type_ir::TyKind::Param(ParamTy { index: 0, id_fixme: self_param_id }),
+    );
     // FIXME: That seems problematic to fake a generic param like that?
     let unsized_self_ty = Ty::new_param(interner, self_param_id, u32::MAX);
 
