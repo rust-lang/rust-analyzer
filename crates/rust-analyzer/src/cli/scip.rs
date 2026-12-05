@@ -604,6 +604,19 @@ pub mod example_mod {
     }
 
     #[test]
+    fn symbol_for_item_in_block() {
+        check_symbol(
+            r#"
+//- /workspace/lib.rs crate:main
+pub fn outer() {
+    struct Inner$0;
+}
+"#,
+            "rust-analyzer cargo main . lib/Inner#",
+        );
+    }
+
+    #[test]
     fn operator_overload() {
         check_symbol(
             r#"

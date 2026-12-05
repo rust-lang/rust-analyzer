@@ -353,6 +353,8 @@ fn def_to_non_local_moniker(
                                 });
                             }
                         }
+                        // Block modules and tool modules add nothing to the symbol.
+                        Definition::Module(_) | Definition::ToolModule(_) => {}
                         _ => {
                             tracing::error!(?def, "Encountered enclosing definition with no name");
                         }
