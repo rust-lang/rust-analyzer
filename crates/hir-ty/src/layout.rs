@@ -58,7 +58,6 @@ pub enum LayoutError {
     RecursiveTypeWithoutIndirection,
     TargetLayoutNotAvailable,
     Unknown,
-    UserReprTooSmall,
 }
 
 impl std::error::Error for LayoutError {}
@@ -76,9 +75,6 @@ impl fmt::Display for LayoutError {
             }
             LayoutError::TargetLayoutNotAvailable => write!(f, "target layout not available"),
             LayoutError::Unknown => write!(f, "unknown"),
-            LayoutError::UserReprTooSmall => {
-                write!(f, "the `#[repr]` hint is too small to hold the discriminants of the enum")
-            }
         }
     }
 }
