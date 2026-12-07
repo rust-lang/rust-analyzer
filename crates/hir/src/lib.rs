@@ -908,7 +908,7 @@ impl Struct {
     }
 
     pub fn ty(self, db: &dyn HirDatabase) -> Type<'_> {
-        Type::from_def(db, self.id)
+        Type::from_adt(db, self.id)
     }
 
     pub fn constructor_ty(self, db: &dyn HirDatabase) -> Type<'_> {
@@ -959,7 +959,7 @@ impl Union {
     }
 
     pub fn ty(self, db: &dyn HirDatabase) -> Type<'_> {
-        Type::from_def(db, self.id)
+        Type::from_adt(db, self.id)
     }
 
     pub fn constructor_ty(self, db: &dyn HirDatabase) -> Type<'_> {
@@ -1022,14 +1022,14 @@ impl Enum {
     }
 
     pub fn ty<'db>(self, db: &'db dyn HirDatabase) -> Type<'db> {
-        Type::from_def(db, self.id)
+        Type::from_adt(db, self.id)
     }
 
     /// The type of the enum variant bodies.
-    pub fn variant_body_ty<'db>(self, db: &'db dyn HirDatabase) -> Type<'db> {
+    pub fn variant_body_ty<'db>(self, db: &'db dyn HirDatabase, krate: Crate) -> Type<'db> {
         let interner = DbInterner::new_no_crate(db);
         Type::no_params(
-            Type::builtin_type_crate(db),
+            krate.id,
             match EnumSignature::variant_body_type(db, self.id) {
                 layout::IntegerType::Pointer(sign) => match sign {
                     true => Ty::new_int(interner, rustc_type_ir::IntTy::Isize),
@@ -1194,7 +1194,7 @@ impl Adt {
     /// general set of completions, but will not look very nice when printed.
     pub fn ty(self, db: &dyn HirDatabase) -> Type<'_> {
         let id = AdtId::from(self);
-        Type::from_def(db, id)
+        Type::from_adt(db, id)
     }
 
     pub fn module(self, db: &dyn HirDatabase) -> Module {
@@ -1399,7 +1399,7 @@ impl DefWithBody {
             DefWithBody::Function(it) => it.ret_type(db),
             DefWithBody::Static(it) => it.ty(db),
             DefWithBody::Const(it) => it.ty(db),
-            DefWithBody::EnumVariant(it) => it.parent_enum(db).variant_body_ty(db),
+            DefWithBody::EnumVariant(it) => it.parent_enum(db).variant_body_ty(db, it.krate(db)),
         }
     }
 
@@ -1526,7 +1526,7 @@ impl Function {
                 // because it has not `CallableDefId`.
                 // FIXME: This does not account for replacing `Self`. Do we really need that?
                 let Some(trait_method) = method.trait_method(db, impl_) else {
-                    return Type::unknown(db);
+                    return Type::unknown(db, Some(self.krate(db)));
                 };
                 Function::from(trait_method).ty(db)
             }
@@ -1547,7 +1547,7 @@ impl Function {
                 // because it has not `CallableDefId`.
                 // FIXME: This does not account for replacing `Self`. Do we really need that?
                 let Some(trait_method) = method.trait_method(db, impl_) else {
-                    return Type::unknown(db);
+                    return Type::unknown(db, Some(self.krate(db)));
                 };
                 Function::from(trait_method).fn_ptr_type(db)
             }
@@ -2372,7 +2372,7 @@ impl TypeAlias {
     }
 
     pub fn ty(self, db: &dyn HirDatabase) -> Type<'_> {
-        Type::from_def(db, self.id)
+        Type::from_alias(db, self.id)
     }
 
     pub fn name(self, db: &dyn HirDatabase) -> Name {
@@ -2431,9 +2431,12 @@ impl BuiltinType {
         BuiltinType { inner: hir_def::builtin_type::BuiltinType::Bool }
     }
 
-    pub fn ty<'db>(self, db: &'db dyn HirDatabase) -> Type<'db> {
+    pub fn ty<'db>(self, db: &'db dyn HirDatabase, krate: Option<Crate>) -> Type<'db> {
         let interner = DbInterner::new_no_crate(db);
-        Type::no_params(Type::builtin_type_crate(db), Ty::from_builtin_type(interner, self.inner))
+        Type::no_params(
+            krate.map(|c| c.id).unwrap_or_else(|| Type::core_crate(db)),
+            Ty::from_builtin_type(interner, self.inner),
+        )
     }
 
     pub fn name(self) -> Name {
@@ -4511,26 +4514,27 @@ impl<'db> Type<'db> {
         Type { owner: TypeOwnerId::NoParams(krate), ty: EarlyBinder::bind(ty) }
     }
 
-    fn builtin_type_crate(db: &'db dyn HirDatabase) -> base_db::Crate {
-        // It doesn't really matter.
-        all_crates(db)[0]
+    fn core_crate(db: &'db dyn HirDatabase) -> base_db::Crate {
+        Crate::core(db).map(Into::into).unwrap_or_else(|| all_crates(db)[0])
     }
 
-    fn from_def(db: &'db dyn HirDatabase, def: impl Into<TyDefId>) -> Self {
+    fn from_adt(db: &'db dyn HirDatabase, def: impl Into<AdtId>) -> Self {
         let def = def.into();
-        let ty = db.ty(def);
-        let owner = match def {
-            TyDefId::AdtId(it) => TypeOwnerId::GenericDefId(GenericDefId::AdtId(it)),
-            TyDefId::TypeAliasId(it) => TypeOwnerId::GenericDefId(GenericDefId::TypeAliasId(it)),
-            TyDefId::BuiltinType(_) => TypeOwnerId::NoParams(Self::builtin_type_crate(db)),
-        };
+        let ty = db.ty(TyDefId::AdtId(def));
+        let owner = TypeOwnerId::GenericDefId(GenericDefId::AdtId(def));
+        Type { owner, ty }
+    }
+
+    fn from_alias(db: &'db dyn HirDatabase, def: TypeAliasId) -> Self {
+        let ty = db.ty(TyDefId::TypeAliasId(def));
+        let owner = TypeOwnerId::GenericDefId(GenericDefId::TypeAliasId(def));
         Type { owner, ty }
     }
 
     fn from_value_def(db: &'db dyn HirDatabase, def: impl Into<ValueTyDefId>) -> Self {
         let def = def.into();
         let Some(ty) = db.value_ty(def) else {
-            return Type::unknown(db);
+            return Type::unknown(db, None);
         };
         let def = match def {
             ValueTyDefId::ConstId(it) => GenericDefId::ConstId(it),
@@ -4649,9 +4653,10 @@ impl<'db> Type<'db> {
             .unwrap_or_else(|| self.instantiate_with_errors(db))
     }
 
-    pub fn unknown(db: &'db dyn HirDatabase) -> Self {
+    pub fn unknown(db: &'db dyn HirDatabase, krate: Option<Crate>) -> Self {
         let interner = DbInterner::new_no_crate(db);
-        Type::no_params(Self::builtin_type_crate(db), Ty::new_error(interner, ErrorGuaranteed))
+        let krate = krate.map(|c| c.id).unwrap_or_else(|| Type::core_crate(db));
+        Type::no_params(krate, Ty::new_error(interner, ErrorGuaranteed))
     }
 
     pub fn new_slice(db: &'db dyn HirDatabase, ty: Self) -> Self {
@@ -4678,14 +4683,13 @@ impl<'db> Type<'db> {
                 ty.ty.skip_binder()
             }),
         ));
-        let owner =
-            owner.unwrap_or_else(|| TypeOwnerId::NoParams(Self::builtin_type_crate(interner.db())));
+        let owner = owner.unwrap_or_else(|| TypeOwnerId::NoParams(Self::core_crate(interner.db())));
         Type { owner, ty }
     }
 
     pub fn new_unit(db: &'db dyn HirDatabase) -> Self {
         let interner = DbInterner::new_no_crate(db);
-        Type::no_params(Self::builtin_type_crate(db), Ty::new_unit(interner))
+        Type::no_params(Self::core_crate(db), Ty::new_unit(interner))
     }
 
     pub fn is_unit(&self) -> bool {
@@ -6599,8 +6603,7 @@ fn generic_args_from_tys<'db>(
             next_solver::GenericArg::error_from_id(interner, id)
         }
     });
-    let owner =
-        owner.unwrap_or_else(|| TypeOwnerId::NoParams(Type::builtin_type_crate(interner.db())));
+    let owner = owner.unwrap_or_else(|| TypeOwnerId::NoParams(Type::core_crate(interner.db())));
     (args, owner)
 }
 

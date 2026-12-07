@@ -75,7 +75,7 @@ pub(crate) fn goto_implementation(
                         }
                         Definition::TypeAlias(alias) => impls_for_ty(&sema, alias.ty(sema.db)),
                         Definition::BuiltinType(builtin) => {
-                            impls_for_ty(&sema, builtin.ty(sema.db))
+                            impls_for_ty(&sema, builtin.ty(sema.db, sema.first_crate(file_id)))
                         }
                         Definition::Function(f) => {
                             let assoc = f.as_assoc_item(sema.db)?;

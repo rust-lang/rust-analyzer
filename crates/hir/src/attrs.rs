@@ -436,7 +436,7 @@ fn resolve_assoc_or_field(
             }
             alias.ty(db)
         }
-        TypeNs::BuiltinType(id) => BuiltinType::from(id).ty(db),
+        TypeNs::BuiltinType(id) => BuiltinType::from(id).ty(db, Some(resolver.krate().into())),
         TypeNs::TraitId(id) => return handle_trait(id),
         TypeNs::ModuleId(_) => {
             return None;

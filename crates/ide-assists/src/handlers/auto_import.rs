@@ -284,7 +284,9 @@ pub(crate) fn relevance_score(
                     hir::ModuleDef::Const(it) => Some(it.ty(ctx.db())),
                     hir::ModuleDef::Static(it) => Some(it.ty(ctx.db())),
                     hir::ModuleDef::TypeAlias(it) => Some(it.ty(ctx.db())),
-                    hir::ModuleDef::BuiltinType(it) => Some(it.ty(ctx.db())),
+                    hir::ModuleDef::BuiltinType(it) => {
+                        Some(it.ty(ctx.db(), import.item_to_import.krate(db)))
+                    }
                     _ => None,
                 }
             }

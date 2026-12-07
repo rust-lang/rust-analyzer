@@ -179,7 +179,7 @@ pub(crate) fn complete_expr_path<'db>(
                         hir::ModuleDef::TypeAlias(a) => a.ty(ctx.db),
                         hir::ModuleDef::BuiltinType(builtin) => {
                             cov_mark::hit!(completes_primitive_assoc_const);
-                            builtin.ty(ctx.db)
+                            builtin.ty(ctx.db, Some(ctx.krate))
                         }
                         _ => return,
                     };

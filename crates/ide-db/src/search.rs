@@ -1382,7 +1382,7 @@ fn def_to_ty<'db>(
     match def {
         Definition::Adt(adt) => Some(adt.ty(sema.db)),
         Definition::TypeAlias(it) => Some(it.ty(sema.db)),
-        Definition::BuiltinType(it) => Some(it.ty(sema.db)),
+        Definition::BuiltinType(it) => Some(it.ty(sema.db, def.krate(sema.db))),
         Definition::SelfType(it) => Some(it.self_ty(sema.db)),
         _ => None,
     }

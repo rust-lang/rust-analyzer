@@ -83,7 +83,8 @@ pub(crate) fn view_memory_layout(
 ) -> Option<RecursiveMemoryLayout> {
     let sema = Semantics::new(db);
     let file = sema.parse_guess_edition(position.file_id);
-    let display_target = sema.first_crate(position.file_id)?.to_display_target(db);
+    let krate = sema.first_crate(position.file_id)?;
+    let display_target = krate.to_display_target(db);
     let token =
         pick_best_token(file.syntax().token_at_offset(position.offset), |kind| match kind {
             SyntaxKind::IDENT => 3,
@@ -95,7 +96,7 @@ pub(crate) fn view_memory_layout(
     let ty = match def {
         Definition::Adt(it) => it.ty(db),
         Definition::TypeAlias(it) => it.ty(db),
-        Definition::BuiltinType(it) => it.ty(db),
+        Definition::BuiltinType(it) => it.ty(db, Some(krate)),
         Definition::SelfType(it) => it.self_ty(db),
         Definition::Local(it) => it.ty(db),
         Definition::Field(it) => it.ty(db),

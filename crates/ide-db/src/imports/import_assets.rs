@@ -636,7 +636,9 @@ fn filter_candidates_by_after_path(
                     .is_some_and(|mut it| it.any(|_| true)),
                 // And ADT/Type Alias? That might be a method.
                 ItemInNs::Types(ModuleDef::Adt(it)) => has_last_method(it.ty(db)),
-                ItemInNs::Types(ModuleDef::BuiltinType(it)) => has_last_method(it.ty(db)),
+                ItemInNs::Types(ModuleDef::BuiltinType(it)) => {
+                    has_last_method(it.ty(db, Some(scope.krate())))
+                }
                 ItemInNs::Types(ModuleDef::TypeAlias(it)) => has_last_method(it.ty(db)),
                 // A trait? Might have an associated item.
                 ItemInNs::Types(ModuleDef::Trait(it)) => it
@@ -715,7 +717,7 @@ fn validate_resolvable(
         // FIXME
         ModuleDef::Trait(_) => return SmallVec::new(),
         ModuleDef::TypeAlias(alias) => alias.ty(db),
-        ModuleDef::BuiltinType(builtin) => builtin.ty(db),
+        ModuleDef::BuiltinType(builtin) => builtin.ty(db, Some(scope.krate())),
         ModuleDef::Adt(adt) => adt.ty(db),
         _ => return SmallVec::new(),
     };

@@ -100,7 +100,7 @@ pub(crate) fn complete_type_path<'db>(
                     let ty = match def {
                         hir::ModuleDef::Adt(adt) => adt.ty(ctx.db),
                         hir::ModuleDef::TypeAlias(a) => a.ty(ctx.db),
-                        hir::ModuleDef::BuiltinType(builtin) => builtin.ty(ctx.db),
+                        hir::ModuleDef::BuiltinType(builtin) => builtin.ty(ctx.db, Some(ctx.krate)),
                         _ => return,
                     };
 
