@@ -141,6 +141,17 @@ impl AttrsWithOwner {
     }
 
     #[inline]
+    pub fn rustc_doc_primitive_val<'db>(&self, db: &'db dyn HirDatabase) -> Option<&'db str> {
+        match self.owner {
+            AttrsOwner::AttrDef(it) => self.attrs.rustc_doc_primitive_val(db, it),
+            AttrsOwner::Field(_)
+            | AttrsOwner::LifetimeParam(_)
+            | AttrsOwner::TypeOrConstParam(_)
+            | AttrsOwner::Dummy => None,
+        }
+    }
+
+    #[inline]
     pub fn doc_aliases<'db>(&self, db: &'db dyn HirDatabase) -> &'db [Symbol] {
         let owner = match self.owner {
             AttrsOwner::AttrDef(it) => Either::Left(it),

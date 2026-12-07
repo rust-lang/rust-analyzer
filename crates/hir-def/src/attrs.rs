@@ -148,6 +148,7 @@ fn match_attr_flags(attr_flags: &mut AttrFlags, attr: ast::Meta) -> ControlFlow<
                         attr_flags.insert(AttrFlags::IS_EXPORT_NAME_MAIN);
                     }
                 }
+                "rustc_doc_primitive" => attr_flags.insert(AttrFlags::RUSTC_DOC_PRIMITIVE),
                 _ => {}
             }
         }
@@ -359,6 +360,8 @@ bitflags::bitflags! {
         const HAS_RUSTC_MUST_IMPLEMENT_ONE_OF = 1 << 52;
         const RUSTC_DYN_INCOMPATIBLE_TRAIT = 1 << 53;
         const RUSTC_ALWAYS_GCA = 1 << 54;
+
+        const RUSTC_DOC_PRIMITIVE = 1 << 55;
     }
 }
 
@@ -960,6 +963,31 @@ impl AttrFlags {
                 ControlFlow::Continue(())
             });
             result
+        }
+    }
+
+    pub fn rustc_doc_primitive_val(
+        self,
+        db: &dyn SourceDatabase,
+        owner: AttrDefId,
+    ) -> Option<&str> {
+        if !self.contains(AttrFlags::RUSTC_DOC_PRIMITIVE) {
+            return None;
+        }
+
+        return rustc_doc_primitive_val(db, owner);
+
+        #[salsa::tracked(returns(as_deref))]
+        fn rustc_doc_primitive_val(db: &dyn SourceDatabase, owner: AttrDefId) -> Option<Box<str>> {
+            collect_attrs(db, owner, |attr| {
+                if let ast::Meta::KeyValueMeta(attr) = attr
+                    && attr.path().is1("rustc_doc_primitive")
+                    && let Some(message) = attr.value_string()
+                {
+                    return ControlFlow::Break(Box::from(&*message));
+                }
+                ControlFlow::Continue(())
+            })
         }
     }
 
