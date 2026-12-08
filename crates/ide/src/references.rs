@@ -17,7 +17,7 @@
 //! - The type name in a struct/enum/variant definition
 //!   Then only constructor/initialization usages will be shown, filtering out other references.
 
-use hir::{PathResolution, Semantics};
+use hir::{InRealFile, PathResolution, Semantics};
 use ide_db::{
     FileId, RootDatabase,
     base_db::SourceDatabase,
@@ -127,7 +127,8 @@ pub(crate) fn find_all_refs<'db>(
     config: &FindAllRefsConfig<'_>,
 ) -> Option<Vec<ReferenceSearchResult>> {
     let _p = tracing::info_span!("find_all_refs").entered();
-    let syntax = sema.parse_guess_edition(position.file_id).syntax().clone();
+    let file_id = sema.attach_first_edition(position.file_id);
+    let syntax = sema.parse(file_id).syntax().clone();
     let exclude_library_refs = !is_library_file(sema.db, position.file_id);
     let make_searcher = |literal_search: bool| {
         move |def: Definition<'db>| {
@@ -208,6 +209,11 @@ pub(crate) fn find_all_refs<'db>(
 
     match name_for_constructor_search(&syntax, position) {
         Some(name) => {
+            let token = sema.descend_token_into_include_expansion(InRealFile::new(
+                file_id,
+                name.ident_token()?,
+            ));
+            let name = ast::Name::cast(token.value.parent()?)?;
             let def = match NameClass::classify(sema, &name)? {
                 NameClass::Definition(it) | NameClass::ConstReference(it) => it,
                 NameClass::PatFieldShorthand { local_def: _, field_ref, adt_subst: _ } => {
@@ -3276,6 +3282,48 @@ fn run() { target(); }
                 target Function FileId(1) 22..36 25..31 example
 
                 FileId(2) 11..17
+            "#]],
+        );
+    }
+
+    #[test]
+    fn goto_ref_on_struct_constructor_in_included_file() {
+        check(
+            r#"
+//- minicore:include
+//- /lib.rs
+include!("items.rs");
+fn outside() { Record { field: 0 }; }
+//- /items.rs
+struct Record $0{ field: u32 }
+fn inside() { Record { field: 0 }; }
+"#,
+            expect![[r#"
+                Record Struct FileId(1) 0..28 7..13
+
+                FileId(0) 37..43
+                FileId(1) 43..49
+            "#]],
+        );
+    }
+
+    #[test]
+    fn goto_ref_on_struct_field_in_included_file() {
+        check(
+            r#"
+//- minicore:include
+//- /lib.rs
+include!("items.rs");
+fn outside(record: Record) { record.field; }
+//- /items.rs
+struct Record { fie$0ld: u32 }
+fn inside(record: Record) { record.field; }
+"#,
+            expect![[r#"
+                field Field FileId(1) 16..26 16..21
+
+                FileId(0) 58..63 read
+                FileId(1) 64..69 read
             "#]],
         );
     }

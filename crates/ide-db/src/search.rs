@@ -575,10 +575,12 @@ impl<'a, 'db> FindUsages<'a, 'db> {
             })
             .into_iter()
             .flat_map(move |token| {
-                if sema.is_inside_macro_call(InFile::new(file_id.into(), &token)) {
-                    sema.descend_into_macros_exact(token)
+                let token =
+                    sema.descend_token_into_include_expansion(InRealFile::new(file_id, token));
+                if sema.is_inside_macro_call(token.as_ref()) {
+                    sema.descend_into_macros_exact(token.value)
                 } else {
-                    <_>::from([token])
+                    <_>::from([token.value])
                 }
                 .into_iter()
                 .filter_map(|it| it.parent())
