@@ -254,7 +254,7 @@ impl<'db> Definition<'db> {
                     let primitive_doc_attr_val =
                         name.display(fd.0.db, display_target.edition).to_string();
 
-                    find_primitive_const(fd, &primitive_doc_attr_val)
+                    find_doc_primitive_keyword_attr(fd, &primitive_doc_attr_val)
                         .map(|k| k.docs_with_rangemap(db))
                         .unwrap_or_else(|| {
                             let doc_owner =
@@ -377,19 +377,19 @@ impl<'db> Definition<'db> {
     }
 }
 
-pub fn find_primitive_const(famous_defs: &FamousDefs<'_, '_>, name: &str) -> Option<Const> {
+pub fn find_doc_primitive_keyword_attr(
+    famous_defs: &FamousDefs<'_, '_>,
+    name: &str,
+) -> Option<Const> {
+    let name = hir::Symbol::intern(name);
     let db = famous_defs.0.db;
     let std_crate = famous_defs.std()?;
     let std_root_module = std_crate.root_module(famous_defs.0.db);
     std_root_module.declarations(db).into_iter().find_map(|d| match d {
         ModuleDef::Const(k) => {
-            if let Some(val) = k.attrs(db).rustc_doc_primitive_val(db)
-                && val == name
-            {
-                Some(k)
-            } else {
-                None
-            }
+            let attrs = k.attrs(db);
+            let keyword = attrs.rustc_doc_primitive_val(db).or_else(|| attrs.doc_keyword(db))?;
+            (keyword == name).then_some(k)
         }
         _ => None,
     })

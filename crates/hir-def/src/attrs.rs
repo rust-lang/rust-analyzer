@@ -39,7 +39,7 @@ use tt::TextSize;
 
 use crate::{
     AdtId, AstIdLoc, AttrDefId, FieldId, FunctionId, GenericDefId, HasModule, LifetimeParamId,
-    LocalFieldId, MacroId, ModuleId, TraitId, TypeOrConstParamId, VariantId,
+    LocalFieldId, MacroId, TraitId, TypeOrConstParamId, VariantId,
     hir::generics::{GenericParams, LocalLifetimeParamId, LocalTypeOrConstParamId},
     nameres::ModuleOrigin,
     resolver::{HasResolver, Resolver},
@@ -970,21 +970,21 @@ impl AttrFlags {
         self,
         db: &dyn SourceDatabase,
         owner: AttrDefId,
-    ) -> Option<&str> {
+    ) -> Option<Symbol> {
         if !self.contains(AttrFlags::RUSTC_DOC_PRIMITIVE) {
             return None;
         }
 
         return rustc_doc_primitive_val(db, owner);
 
-        #[salsa::tracked(returns(as_deref))]
-        fn rustc_doc_primitive_val(db: &dyn SourceDatabase, owner: AttrDefId) -> Option<Box<str>> {
+        #[salsa::tracked(returns(clone))]
+        fn rustc_doc_primitive_val(db: &dyn SourceDatabase, owner: AttrDefId) -> Option<Symbol> {
             collect_attrs(db, owner, |attr| {
                 if let ast::Meta::KeyValueMeta(attr) = attr
                     && attr.path().is1("rustc_doc_primitive")
                     && let Some(message) = attr.value_string()
                 {
-                    return ControlFlow::Break(Box::from(&*message));
+                    return ControlFlow::Break(Symbol::intern(&message));
                 }
                 ControlFlow::Continue(())
             })
@@ -1083,15 +1083,15 @@ impl AttrFlags {
     }
 
     #[inline]
-    pub fn doc_keyword(db: &dyn SourceDatabase, owner: ModuleId) -> Option<Symbol> {
-        if !AttrFlags::query(db, AttrDefId::ModuleId(owner)).contains(AttrFlags::HAS_DOC_KEYWORD) {
+    pub fn doc_keyword(db: &dyn SourceDatabase, owner: AttrDefId) -> Option<Symbol> {
+        if !AttrFlags::query(db, owner).contains(AttrFlags::HAS_DOC_KEYWORD) {
             return None;
         }
         return doc_keyword(db, owner);
 
         #[salsa::tracked(returns(clone))]
-        fn doc_keyword(db: &dyn SourceDatabase, owner: ModuleId) -> Option<Symbol> {
-            collect_attrs(db, AttrDefId::ModuleId(owner), |attr| {
+        fn doc_keyword(db: &dyn SourceDatabase, owner: AttrDefId) -> Option<Symbol> {
+            collect_attrs(db, owner, |attr| {
                 if let ast::Meta::TokenTreeMeta(attr) = attr
                     && attr.path().is1("doc")
                     && let Some(tt) = attr.token_tree()
