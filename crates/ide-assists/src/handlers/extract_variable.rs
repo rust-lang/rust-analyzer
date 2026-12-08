@@ -1,6 +1,6 @@
 use std::ops::RangeInclusive;
 
-use hir::{HirDisplay, TypeInfo};
+use hir::{HasSource, HirDisplay, PathResolution, TypeInfo};
 use ide_db::{
     assists::GroupLabel,
     syntax_helpers::{LexedStr, suggest_name},
@@ -9,11 +9,11 @@ use syntax::{
     Direction, NodeOrToken, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, T, TextRange,
     algo::{ancestors_at_offset, skip_trivia_token},
     ast::{
-        self, AstNode,
+        self, AstNode, HasGenericArgs,
         edit::{AstNodeEdit, IndentLevel},
     },
     hacks::parse_expr_from_str,
-    syntax_editor::{Element, Position},
+    syntax_editor::{Element, Position, SyntaxEditor},
 };
 
 use crate::{
@@ -253,11 +253,13 @@ pub(crate) fn extract_variable(acc: &mut Assists, ctx: &AssistContext<'_, '_>) -
                     }
                     ExtractionKind::Constant => {
                         let ast_ty = make.ty(&ty_string);
+                        let initializer = replace_self_ty(ctx, &initializer);
                         ast::Item::Const(make.item_const(None, None, pat_name, ast_ty, initializer))
                             .into()
                     }
                     ExtractionKind::Static => {
                         let ast_ty = make.ty(&ty_string);
+                        let initializer = replace_self_ty(ctx, &initializer);
                         ast::Item::Static(make.item_static(
                             None,
                             false,
@@ -323,6 +325,66 @@ pub(crate) fn extract_variable(acc: &mut Assists, ctx: &AssistContext<'_, '_>) -
     }
 
     Some(())
+}
+
+/// Replaces `Self` in `expr` with the path of the impl's self type, since a `const` or
+/// `static` item can't use `Self` from the outer impl (E0401).
+fn replace_self_ty(ctx: &AssistContext<'_, '_>, expr: &ast::Expr) -> ast::Expr {
+    let replacements: Vec<_> = expr
+        .syntax()
+        .descendants()
+        .filter_map(ast::Path::cast)
+        .filter(|path| {
+            path.qualifier().is_none()
+                && path.segment().and_then(|it| it.kind()) == Some(ast::PathSegmentKind::SelfTypeKw)
+        })
+        .filter_map(|path| match ctx.sema.resolve_path(&path)? {
+            PathResolution::SelfType(imp) => {
+                let ast::Type::PathType(self_ty) = imp.source(ctx.db())?.value.self_ty()? else {
+                    return None;
+                };
+                Some((path.syntax().text_range(), expr_path_of_type_path(&self_ty.path()?)?))
+            }
+            _ => None,
+        })
+        .collect();
+    if replacements.is_empty() {
+        return expr.clone();
+    }
+
+    let offset = expr.syntax().text_range().start();
+    let (editor, new_expr) = SyntaxEditor::with_ast_node(expr);
+    for (range, replacement) in replacements {
+        let range = range - offset;
+        if let Some(path) = new_expr
+            .syntax()
+            .descendants()
+            .filter_map(ast::Path::cast)
+            .find(|it| it.syntax().text_range() == range)
+        {
+            editor.replace(path.syntax(), replacement.syntax());
+        }
+    }
+    ast::Expr::cast(editor.finish().new_root().clone()).unwrap_or_else(|| expr.clone())
+}
+
+/// Turns a type path like `Foo<u32>` into the path of an expression, `Foo::<u32>`.
+fn expr_path_of_type_path(path: &ast::Path) -> Option<ast::Path> {
+    let mut text = String::new();
+    for segment in path.segments() {
+        if !text.is_empty() {
+            text.push_str("::");
+        }
+        text.push_str(&segment.name_ref()?.to_string());
+        if let Some(args) = segment.generic_arg_list() {
+            text.push_str("::");
+            text.push_str(args.syntax().text().to_string().trim_start_matches("::"));
+        }
+    }
+    if path.syntax().first_token().is_some_and(|it| it.kind() == T![::]) {
+        text.insert_str(0, "::");
+    }
+    Some(ast::make::path_from_text(&text))
 }
 
 fn extract_token_range_of(
@@ -3267,5 +3329,112 @@ fn main() {
     #[test]
     fn repro_bad_range_unresolved_macro_paren() {
         check_assist_not_applicable(extract_variable, "fn f() { m!$0($0 }");
+    }
+    #[test]
+    fn extract_const_replaces_self() {
+        check_assist_by_label(
+            extract_variable,
+            r#"
+struct Foo { a: u32 }
+impl Foo {
+    const A: u32 = 1;
+    fn new() -> Self {
+        $0Self { a: Self::A }$0
+    }
+}
+"#,
+            r#"
+struct Foo { a: u32 }
+impl Foo {
+    const A: u32 = 1;
+    fn new() -> Self {
+        const $0FOO: Foo = Foo { a: Foo::A };
+        FOO
+    }
+}
+"#,
+            "Extract into constant",
+        );
+    }
+
+    #[test]
+    fn extract_static_replaces_self() {
+        check_assist_by_label(
+            extract_variable,
+            r#"
+struct S;
+impl S {
+    const A: u32 = 1;
+    fn f() -> u32 {
+        $0Self::A + 1$0
+    }
+}
+"#,
+            r#"
+struct S;
+impl S {
+    const A: u32 = 1;
+    fn f() -> u32 {
+        static $0VAR_NAME: u32 = S::A + 1;
+        VAR_NAME
+    }
+}
+"#,
+            "Extract into static",
+        );
+    }
+
+    #[test]
+    fn extract_const_replaces_self_with_turbofish() {
+        check_assist_by_label(
+            extract_variable,
+            r#"
+struct S<T>(T);
+impl S<u32> {
+    const A: u32 = 1;
+    fn f() -> u32 {
+        $0Self::A + 1$0
+    }
+}
+"#,
+            r#"
+struct S<T>(T);
+impl S<u32> {
+    const A: u32 = 1;
+    fn f() -> u32 {
+        const $0VAR_NAME: u32 = S::<u32>::A + 1;
+        VAR_NAME
+    }
+}
+"#,
+            "Extract into constant",
+        );
+    }
+
+    #[test]
+    fn extract_variable_keeps_self() {
+        check_assist_by_label(
+            extract_variable,
+            r#"
+struct S;
+impl S {
+    const A: u32 = 1;
+    fn f() -> u32 {
+        $0Self::A + 1$0
+    }
+}
+"#,
+            r#"
+struct S;
+impl S {
+    const A: u32 = 1;
+    fn f() -> u32 {
+        let $0var_name = Self::A + 1;
+        var_name
+    }
+}
+"#,
+            "Extract into variable",
+        );
     }
 }
