@@ -61,7 +61,14 @@ pub(crate) fn generate_mut_trait_impl(
     let famous = FamousDefs(&ctx.sema, scope.krate());
 
     let trait_ = resolve_target_trait(&ctx.sema, &impl_def)?;
-    let trait_new = get_trait_mut(&trait_, famous)?;
+    let (trait_new, trait_mut) = get_trait_mut(&trait_, famous)?;
+
+    let impl_ = ctx.sema.to_def(&impl_def)?;
+    let trait_ref = impl_.trait_ref(ctx.db())?;
+    let trait_args = (1..).map_while(|idx| trait_ref.get_type_argument(idx)).collect::<Vec<_>>();
+    if impl_.self_ty(ctx.db()).impls_trait(ctx.db(), trait_mut, &trait_args) {
+        return None;
+    }
 
     let target = impl_def.syntax().text_range();
 
@@ -192,19 +199,22 @@ fn process_ret_type(factory: &SyntaxFactory, ref_ty: &ast::RetType) -> Option<as
     Some(factory.ty_ref(inner, true))
 }
 
-fn get_trait_mut(apply_trait: &hir::Trait, famous: FamousDefs<'_, '_>) -> Option<&'static str> {
+fn get_trait_mut(
+    apply_trait: &hir::Trait,
+    famous: FamousDefs<'_, '_>,
+) -> Option<(&'static str, hir::Trait)> {
     let trait_ = Some(apply_trait);
     if trait_ == famous.core_convert_Index().as_ref() {
-        return Some("IndexMut");
+        return Some(("IndexMut", famous.core_ops_IndexMut()?));
     }
     if trait_ == famous.core_convert_AsRef().as_ref() {
-        return Some("AsMut");
+        return Some(("AsMut", famous.core_convert_AsMut()?));
     }
     if trait_ == famous.core_borrow_Borrow().as_ref() {
-        return Some("BorrowMut");
+        return Some(("BorrowMut", famous.core_borrow_BorrowMut()?));
     }
     if trait_ == famous.core_ops_Deref().as_ref() {
-        return Some("DerefMut");
+        return Some(("DerefMut", famous.core_ops_DerefMut()?));
     }
     None
 }
@@ -303,7 +313,7 @@ impl<T> core::ops::Index<Axis> for [T; 3] where T: Copy {
         check_assist(
             generate_mut_trait_impl,
             r#"
-//- minicore: as_ref
+//- minicore: as_ref, as_mut
 struct Foo(i32);
 
 impl core::convert::AsRef$0<i32> for Foo {
@@ -332,7 +342,7 @@ impl core::convert::AsRef<i32> for Foo {
         check_assist(
             generate_mut_trait_impl,
             r#"
-//- minicore: deref
+//- minicore: deref_mut
 struct Foo(i32);
 
 impl core::ops::Deref$0 for Foo {
@@ -444,6 +454,96 @@ mod foo {
                 var_name
             }
         }
+    }
+}
+"#,
+        );
+    }
+
+    #[test]
+    fn test_generate_mut_trait_impl_mut_impl_with_other_args_exists() {
+        check_assist(
+            generate_mut_trait_impl,
+            r#"
+//- minicore: as_ref, as_mut
+struct Foo(i32, u8);
+
+impl core::convert::AsRef$0<i32> for Foo {
+    fn as_ref(&self) -> &i32 {
+        &self.0
+    }
+}
+
+impl core::convert::AsMut<u8> for Foo {
+    fn as_mut(&mut self) -> &mut u8 {
+        &mut self.1
+    }
+}
+"#,
+            r#"
+struct Foo(i32, u8);
+
+$0impl core::convert::AsMut<i32> for Foo {
+    fn as_mut(&mut self) -> &mut i32 {
+        &mut self.0
+    }
+}
+
+impl core::convert::AsRef<i32> for Foo {
+    fn as_ref(&self) -> &i32 {
+        &self.0
+    }
+}
+
+impl core::convert::AsMut<u8> for Foo {
+    fn as_mut(&mut self) -> &mut u8 {
+        &mut self.1
+    }
+}
+"#,
+        );
+    }
+
+    #[test]
+    fn test_generate_mut_trait_impl_not_applicable_mut_impl_exists() {
+        check_assist_not_applicable(
+            generate_mut_trait_impl,
+            r#"
+//- minicore: deref_mut
+struct Foo(i32);
+
+impl core::ops::Deref$0 for Foo {
+    type Target = i32;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl core::ops::DerefMut for Foo {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+"#,
+        );
+        check_assist_not_applicable(
+            generate_mut_trait_impl,
+            r#"
+//- minicore: index
+pub enum Axis { X = 0, Y = 1, Z = 2 }
+
+impl<T> core::ops::Index$0<Axis> for [T; 3] {
+    type Output = T;
+
+    fn index(&self, index: Axis) -> &Self::Output {
+        &self[index as usize]
+    }
+}
+
+impl<T> core::ops::IndexMut<Axis> for [T; 3] {
+    fn index_mut(&mut self, index: Axis) -> &mut Self::Output {
+        &mut self[index as usize]
     }
 }
 "#,
