@@ -50,7 +50,7 @@ use crate::{
         ImplOrTraitAssocTyId, InherentAssocConstId, InherentAssocTermId, InherentAssocTyId,
         LateParamRegion, OpaqueTyIdWrapper, OpaqueTypeKey, RegionAssumptions, ScalarInt,
         SimplifiedType, SolverContext, SolverDefIds, TermId, TraitAssocConstId, TraitAssocTermId,
-        TraitAssocTyId, TraitIdWrapper, TypeAliasIdWrapper, UnevaluatedConst,
+        TraitAssocTyId, TraitIdWrapper, TypeAliasIdWrapper, UnevaluatedConst, UnevaluatedConstKind,
         util::{ItemBounds, impl_super_outlives},
     },
 };
@@ -183,7 +183,8 @@ macro_rules! interned_slice {
         }
 
 
-        impl<'db, V: $crate::next_solver::interner::WorldExposer>
+        // SAFETY: manual impl is required in order to handle interned type
+        unsafe impl<'db, V: $crate::next_solver::interner::WorldExposer>
             rustc_type_ir::GenericTypeVisitable<V> for $name<'db>
         {
             #[inline]
@@ -434,6 +435,15 @@ interned_slice!(
 );
 
 pub type BoundVariableKind<'db> = rustc_type_ir::BoundVariableKind<DbInterner<'db>>;
+
+impl<'db> rustc_type_ir::inherent::BoundVarKinds<DbInterner<'db>> for BoundVarKinds<'db> {
+    fn from_vars(
+        _cx: DbInterner<'db>,
+        iter: impl IntoIterator<Item = BoundVariableKind<'db>>,
+    ) -> Self {
+        Self::new_from_iter(iter)
+    }
+}
 
 interned_slice!(
     CanonicalVarsStorage,
@@ -815,7 +825,8 @@ impl<'db> rustc_type_ir::TypeVisitable<DbInterner<'db>> for Pattern<'db> {
     }
 }
 
-impl<'db, V: WorldExposer> rustc_type_ir::GenericTypeVisitable<V> for Pattern<'db> {
+// SAFETY: manual impl is required in order to handle interned type
+unsafe impl<'db, V: WorldExposer> rustc_type_ir::GenericTypeVisitable<V> for Pattern<'db> {
     fn generic_visit_with(&self, visitor: &mut V) {
         if visitor.on_interned(self.interned).is_continue() {
             self.kind().generic_visit_with(visitor);
@@ -1119,13 +1130,13 @@ impl<'db> Interner for DbInterner<'db> {
             // rustc creates an `AnonConst` for consts, and evaluates them with CTFE (normalizing projections
             // via selection, similar to ours `find_matching_impl()`, and not with the trait solver), so mimic it.
             SolverDefId::ConstId(def_id) => {
-                AliasTermKind::UnevaluatedConst { def_id: GeneralConstIdWrapper(def_id.into()) }
+                AliasTermKind::AnonConst { def_id: GeneralConstIdWrapper(def_id.into()) }
             }
             SolverDefId::StaticId(def_id) => {
-                AliasTermKind::UnevaluatedConst { def_id: GeneralConstIdWrapper(def_id.into()) }
+                AliasTermKind::AnonConst { def_id: GeneralConstIdWrapper(def_id.into()) }
             }
             SolverDefId::AnonConstId(def_id) => {
-                AliasTermKind::UnevaluatedConst { def_id: GeneralConstIdWrapper(def_id.into()) }
+                AliasTermKind::AnonConst { def_id: GeneralConstIdWrapper(def_id.into()) }
             }
             _ => unimplemented!("Unexpected alias: {:?}", def_id),
         }
@@ -1221,6 +1232,11 @@ impl<'db> Interner for DbInterner<'db> {
 
     fn features(self) -> Features {
         Features
+    }
+
+    fn assumptions_on_binders(self) -> bool {
+        // FIXME(-Zassumptions-on-binders)
+        false
     }
 
     fn fn_sig(
@@ -1996,7 +2012,11 @@ impl<'db> Interner for DbInterner<'db> {
         };
         EarlyBinder::bind(Const::new_unevaluated(
             self,
-            UnevaluatedConst { def: GeneralConstIdWrapper(id), args: GenericArgs::empty() },
+            UnevaluatedConst::new(
+                self,
+                UnevaluatedConstKind::Anon { def_id: GeneralConstIdWrapper(id) },
+                GenericArgs::empty(),
+            ),
         ))
     }
 
@@ -2020,6 +2040,23 @@ impl<'db> Interner for DbInterner<'db> {
                 AliasTyKind::Opaque { def_id: def_id.into() }
             }
             _ => unreachable!(),
+        }
+    }
+
+    fn unevaluated_const_kind_from_def_id(self, def_id: Self::DefId) -> UnevaluatedConstKind<'db> {
+        match def_id {
+            // rustc creates an `AnonConst` for consts, and evaluates them with CTFE (normalizing projections
+            // via selection, similar to ours `find_matching_impl()`, and not with the trait solver), so mimic it.
+            SolverDefId::ConstId(def_id) => {
+                UnevaluatedConstKind::Anon { def_id: GeneralConstIdWrapper(def_id.into()) }
+            }
+            SolverDefId::StaticId(def_id) => {
+                UnevaluatedConstKind::Anon { def_id: GeneralConstIdWrapper(def_id.into()) }
+            }
+            SolverDefId::AnonConstId(def_id) => {
+                UnevaluatedConstKind::Anon { def_id: GeneralConstIdWrapper(def_id.into()) }
+            }
+            kind => panic!("unexpected SolverDefId in UnevaluatedConst: {kind:?}"),
         }
     }
 
@@ -2180,7 +2217,9 @@ macro_rules! TrivialTypeTraversalImpls {
                 }
             }
 
-            impl<V> rustc_type_ir::GenericTypeVisitable<V> for $ty {
+            // SAFETY: the type doesn't contain interned data, and so the impl
+            // can be a no-op
+            unsafe impl<V> rustc_type_ir::GenericTypeVisitable<V> for $ty {
                 #[inline]
                 fn generic_visit_with(&self, _visitor: &mut V) {}
             }
