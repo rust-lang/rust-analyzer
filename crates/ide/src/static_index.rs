@@ -277,6 +277,16 @@ impl<'a> StaticIndex<'a> {
         vendored_libs_config: VendoredLibrariesConfig<'_>,
         include_hovers: bool,
     ) -> StaticIndex<'a> {
+        Self::compute_selected(analysis, vendored_libs_config, include_hovers, |_| true)
+    }
+
+    /// Index only the selected files while resolving symbols in the full workspace.
+    pub fn compute_selected(
+        analysis: &'a Analysis,
+        vendored_libs_config: VendoredLibrariesConfig<'_>,
+        include_hovers: bool,
+        selected: impl Fn(FileId) -> bool,
+    ) -> StaticIndex<'a> {
         let db = &analysis.db;
         hir::attach_db(db, || {
             let work = all_modules(db).into_iter().filter(|module| {
@@ -305,7 +315,7 @@ impl<'a> StaticIndex<'a> {
             for module in work {
                 let file_id =
                     module.definition_source_file_id(db).original_file(db).file_id(&analysis.db);
-                if visited_files.contains(&file_id) {
+                if !selected(file_id) || visited_files.contains(&file_id) {
                     continue;
                 }
                 this.add_file(file_id);
@@ -381,6 +391,38 @@ mod tests {
     use syntax::TextSize;
 
     use super::VendoredLibrariesConfig;
+
+    #[test]
+    fn selected_file_resolves_definition_in_unselected_file() {
+        let (analysis, position) = fixture::position(
+            r#"
+            //- /lib.rs
+            mod supplier;
+            pub fn caller() { supplier::pro$0vide(); }
+            //- /supplier.rs
+            pub fn provide() {}
+        "#,
+        );
+        let full = StaticIndex::compute(&analysis, VendoredLibrariesConfig::Excluded, false);
+        assert_eq!(full.files.len(), 2);
+
+        let file = position.file_id;
+        let selected = StaticIndex::compute_selected(
+            &analysis,
+            VendoredLibrariesConfig::Excluded,
+            false,
+            |id| id == file,
+        );
+        assert_eq!(selected.files.len(), 1);
+        assert_eq!(selected.files[0].file_id, file);
+        assert!(selected.tokens.iter().any(|(_, token)| {
+            token.definition.as_ref().is_some_and(|definition| definition.file_id != file)
+                && token.references.iter().any(|reference| {
+                    reference.range.file_id == file
+                        && reference.range.range.contains(position.offset)
+                })
+        }));
+    }
 
     fn check_all_ranges(
         #[rust_analyzer::rust_fixture] ra_fixture: &str,
