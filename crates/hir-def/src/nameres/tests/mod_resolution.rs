@@ -1,7 +1,7 @@
 use super::*;
 
 #[test]
-fn ambiguous_module_does_not_resolve_either_file() {
+fn ambiguous_module_resolves_first_file() {
     check(
         r#"
 //- /lib.rs
@@ -16,6 +16,7 @@ pub struct FromDirectory;
             - foo : type
 
             crate::foo
+            - FromFile : type value
         "#]],
     );
 }

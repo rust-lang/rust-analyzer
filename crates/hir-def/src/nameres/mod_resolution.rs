@@ -19,9 +19,11 @@ pub(super) struct ModDir {
     depth: u32,
 }
 
-pub(super) enum ModResolutionError {
-    Unresolved(Box<[String]>),
-    Ambiguous([String; 2]),
+pub(super) struct ResolvedModule {
+    pub(super) file_id: EditionedFileId,
+    pub(super) is_mod_rs: bool,
+    pub(super) mod_dir: ModDir,
+    pub(super) ambiguity: Option<[String; 2]>,
 }
 
 impl ModDir {
@@ -67,7 +69,7 @@ impl ModDir {
         file_id: HirFileId,
         name: &Name,
         attr_path: Option<&str>,
-    ) -> Result<(EditionedFileId, bool, ModDir), ModResolutionError> {
+    ) -> Result<ResolvedModule, Box<[String]>> {
         let name = name.as_str();
 
         let mut candidate_files = ArrayVec::<_, 2>::new();
@@ -83,13 +85,13 @@ impl ModDir {
 
         let orig_file_id = file_id.original_file_respecting_includes(db);
         let mut resolved_file = None;
+        let mut ambiguous = false;
         for candidate in candidate_files.iter() {
             let path = AnchoredPath { anchor: orig_file_id.file_id(db), path: candidate.as_str() };
             if let Some(file_id) = db.resolve_path(path) {
                 if resolved_file.is_some() {
-                    return Err(ModResolutionError::Ambiguous(
-                        candidate_files.into_inner().unwrap(),
-                    ));
+                    ambiguous = true;
+                    break;
                 }
                 resolved_file = Some((file_id, candidate.ends_with("/mod.rs")));
             }
@@ -99,15 +101,16 @@ impl ModDir {
             let dir_path =
                 if root_dir_owner { DirPath::empty() } else { DirPath::new(format!("{name}/")) };
             if let Some(mod_dir) = self.child(dir_path, !root_dir_owner) {
-                return Ok((
+                return Ok(ResolvedModule {
                     // FIXME: Edition, is this rightr?
-                    EditionedFileId::new(db, file_id, orig_file_id.edition(db)),
+                    file_id: EditionedFileId::new(db, file_id, orig_file_id.edition(db)),
                     is_mod_rs,
                     mod_dir,
-                ));
+                    ambiguity: ambiguous.then(|| candidate_files.into_inner().unwrap()),
+                });
             }
         }
-        Err(ModResolutionError::Unresolved(candidate_files.into_iter().collect()))
+        Err(candidate_files.into_iter().collect())
     }
 }
 

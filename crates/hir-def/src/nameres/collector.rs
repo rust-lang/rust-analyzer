@@ -47,7 +47,7 @@ use crate::{
         attr_resolution::{attr_macro_as_call_id, derive_macro_as_call_id},
         crate_def_map,
         diagnostics::DefDiagnostic,
-        mod_resolution::{ModDir, ModResolutionError},
+        mod_resolution::{ModDir, ResolvedModule},
         path_resolution::{ReachedFixedPoint, ResolvePathResult},
         proc_macro::{ProcMacroDef, ProcMacroKind, parse_macro_name_and_helper_attrs},
         sub_namespace_match,
@@ -2351,7 +2351,12 @@ impl ModCollector<'_, '_> {
                     &module.name,
                     path_attr.as_deref(),
                 ) {
-                    Ok((file_id, is_mod_rs, mod_dir)) => {
+                    Ok(ResolvedModule { file_id, is_mod_rs, mod_dir, ambiguity }) => {
+                        if let Some(candidates) = ambiguity {
+                            self.def_collector.def_map.diagnostics.push(
+                                DefDiagnostic::ambiguous_module(self.module_id, ast_id, candidates),
+                            );
+                        }
                         let item_tree =
                             file_item_tree(db, file_id.into(), self.def_collector.def_map.krate);
                         let top_level_attrs = item_tree.top_level_attrs();
@@ -2386,22 +2391,16 @@ impl ModCollector<'_, '_> {
                             }
                         }
                     }
-                    Err(error) => {
+                    Err(candidates) => {
                         self.push_child_module(
                             module.name.clone(),
                             ast_id.value,
                             None,
                             &self.item_tree[module.visibility],
                         );
-                        let diagnostic = match error {
-                            ModResolutionError::Unresolved(candidates) => {
-                                DefDiagnostic::unresolved_module(self.module_id, ast_id, candidates)
-                            }
-                            ModResolutionError::Ambiguous(candidates) => {
-                                DefDiagnostic::ambiguous_module(self.module_id, ast_id, candidates)
-                            }
-                        };
-                        self.def_collector.def_map.diagnostics.push(diagnostic);
+                        self.def_collector.def_map.diagnostics.push(
+                            DefDiagnostic::unresolved_module(self.module_id, ast_id, candidates),
+                        );
                     }
                 };
             }

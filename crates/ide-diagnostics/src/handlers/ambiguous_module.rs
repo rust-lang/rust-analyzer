@@ -1,5 +1,9 @@
 use crate::{Diagnostic, DiagnosticCode, DiagnosticsContext};
 
+// Diagnostic: ambiguous-module
+//
+// This diagnostic is triggered when both `foo.rs` and `foo/mod.rs` exist for
+// the same module. Rust-analyzer loads `foo.rs` to recover from the error.
 pub(crate) fn ambiguous_module(
     ctx: &DiagnosticsContext<'_, '_>,
     d: &hir::AmbiguousModule,
@@ -25,8 +29,11 @@ mod tests {
 //- /lib.rs
   mod foo;
 //^^^^^^^^ error: file for module found at both `foo.rs` and `foo/mod.rs`
+use foo::FromFile;
 //- /foo.rs
+pub struct FromFile;
 //- /foo/mod.rs
+pub struct FromDirectory;
 "#,
             &["unlinked-file"],
         );
