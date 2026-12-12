@@ -16,7 +16,7 @@ use hir::{
     Adt, AsAssocItem, AsExternAssocItem, AssocItem, AttributeTemplate, BuiltinAttr, BuiltinType,
     Const, Crate, DefWithBody, DeriveHelper, DisplayTarget, DocLinkDef, EnumVariant,
     ExpressionStoreOwner, ExternAssocItem, ExternCrateDecl, Field, Function, GenericDef,
-    GenericParam, GenericSubstitution, HasContainer, HasVisibility, HirDisplay, Impl,
+    GenericParam, GenericSubstitution, HasAttrs, HasContainer, HasVisibility, HirDisplay, Impl,
     InlineAsmOperand, ItemContainer, Label, Local, Macro, Module, ModuleDef, Name, PathResolution,
     Semantics, Static, StaticLifetime, Struct, ToolModule, Trait, TupleField, TypeAlias, Variant,
     Visibility,
@@ -248,10 +248,19 @@ impl<'db> Definition<'db> {
             Definition::BuiltinType(it) => {
                 famous_defs.and_then(|fd| {
                     // std exposes prim_{} modules with docstrings on the root to document the builtins
+                    let name = it.name();
                     let primitive_mod =
-                        format!("prim_{}", it.name().display(fd.0.db, display_target.edition));
-                    let doc_owner = find_std_module(fd, &primitive_mod, display_target.edition)?;
-                    doc_owner.docs_with_rangemap(db)
+                        format!("prim_{}", name.display(fd.0.db, display_target.edition));
+                    let primitive_doc_attr_val =
+                        name.display(fd.0.db, display_target.edition).to_string();
+
+                    find_doc_primitive_keyword_attr(fd, &primitive_doc_attr_val)
+                        .map(|k| k.docs_with_rangemap(db))
+                        .unwrap_or_else(|| {
+                            let doc_owner =
+                                find_std_module(fd, &primitive_mod, display_target.edition)?;
+                            doc_owner.docs_with_rangemap(db)
+                        })
                 })
             }
             Definition::BuiltinLifetime(StaticLifetime) => None,
@@ -366,6 +375,24 @@ impl<'db> Definition<'db> {
             Definition::InlineAsmOperand(_) => "inline_asm_reg_operand".to_owned(),
         }
     }
+}
+
+pub fn find_doc_primitive_keyword_attr(
+    famous_defs: &FamousDefs<'_, '_>,
+    name: &str,
+) -> Option<Const> {
+    let name = hir::Symbol::intern(name);
+    let db = famous_defs.0.db;
+    let std_crate = famous_defs.std()?;
+    let std_root_module = std_crate.root_module(famous_defs.0.db);
+    std_root_module.declarations(db).into_iter().find_map(|d| match d {
+        ModuleDef::Const(k) => {
+            let attrs = k.attrs(db);
+            let keyword = attrs.rustc_doc_primitive_val(db).or_else(|| attrs.doc_keyword(db))?;
+            (keyword == name).then_some(k)
+        }
+        _ => None,
+    })
 }
 
 pub fn find_std_module(

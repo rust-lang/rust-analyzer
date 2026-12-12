@@ -778,7 +778,7 @@ impl Module {
 
     #[inline]
     pub fn doc_keyword(self, db: &dyn HirDatabase) -> Option<Symbol> {
-        AttrFlags::doc_keyword(db, self.id)
+        AttrFlags::doc_keyword(db, hir_def::AttrDefId::ModuleId(self.id))
     }
 
     /// Whether it has `#[path = "..."]` attribute.
