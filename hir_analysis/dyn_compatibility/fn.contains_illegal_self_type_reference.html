@@ -1,0 +1,38 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="generator" content="rustdoc"><meta name="description" content="Check if the given value contains illegal `Self` references."><title>contains_illegal_self_type_reference in hir_analysis::dyn_compatibility - Rust</title><script>if(window.location.protocol!=="file:")document.head.insertAdjacentHTML("beforeend","SourceSerif4-Regular-6b053e98.ttf.woff2,FiraSans-Italic-81dc35de.woff2,FiraSans-Regular-0fe48ade.woff2,FiraSans-MediumItalic-ccf7e434.woff2,FiraSans-Medium-e1aa3f0a.woff2,SourceCodePro-Regular-8badfe75.ttf.woff2,SourceCodePro-Semibold-aa29a496.ttf.woff2".split(",").map(f=>`<link rel="preload" as="font" type="font/woff2"href="../../static.files/${f}">`).join(""))</script><link rel="stylesheet" href="../../static.files/normalize-9960930a.css"><link rel="stylesheet" href="../../static.files/rustdoc-203241e4.css"><meta name="rustdoc-vars" data-root-path="../../" data-static-root-path="../../static.files/" data-current-crate="hir_analysis" data-themes="" data-resource-suffix="" data-rustdoc-version="1.100.1 (20ddd0171 2026-11-25)" data-channel="1.100.1" data-search-js="search-b167f383.js" data-stringdex-js="stringdex-b5109af9.js" data-settings-js="settings-170eb4bf.js" ><script src="../../static.files/storage-41dd4d93.js"></script><script defer src="sidebar-items.js"></script><script defer src="../../static.files/main-1814ead3.js"></script><noscript><link rel="stylesheet" href="../../static.files/noscript-9f56287d.css"></noscript><link rel="alternate icon" type="image/png" href="../../static.files/favicon-32x32-eab170b8.png"><link rel="icon" type="image/svg+xml" href="../../static.files/favicon-044be391.svg"></head><body class="rustdoc fn"><a class="skip-main-content" href="#main-content">Skip to main content</a><!--[if lte IE 11]><div class="warning">This old browser is unsupported and will most likely display funky things.</div><![endif]--><rustdoc-topbar><h2><a href="#">contains_illegal_self_type_reference</a></h2></rustdoc-topbar><nav class="sidebar"><div class="sidebar-crate"><h2><a href="../../hir_analysis/index.html">hir_<wbr>analysis</a><span class="version">0.0.0</span></h2></div><div class="sidebar-elems"><div id="rustdoc-modnav"><h2><a href="index.html">In hir_<wbr>analysis::<wbr>dyn_<wbr>compatibility</a></h2></div></div></nav><div class="sidebar-resizer" title="Drag to resize sidebar"></div><main><div class="width-limiter"><section id="main-content" class="content" tabindex="-1"><div class="main-heading"><div class="rustdoc-breadcrumbs"><a href="../index.html">hir_analysis</a>::<wbr><a href="index.html">dyn_compatibility</a></div><h1>Function <span class="fn">contains_<wbr>illegal_<wbr>self_<wbr>type_<wbr>reference</span>&nbsp;<button id="copy-path" title="Copy item path to clipboard">Copy item path</button></h1><rustdoc-toolbar></rustdoc-toolbar><span class="sub-heading"><a class="src" href="../../src/hir_analysis/dyn_compatibility.rs.html#757-772">Source</a> </span></div><pre class="rust item-decl"><code>fn contains_illegal_self_type_reference&lt;'db, T: TypeVisitable&lt;<a class="struct" href="../../hir_ty/next_solver/interner/struct.DbInterner.html" title="struct hir_ty::next_solver::interner::DbInterner">DbInterner</a>&lt;'db&gt;&gt;&gt;(
+    interner: <a class="struct" href="../../hir_ty/next_solver/interner/struct.DbInterner.html" title="struct hir_ty::next_solver::interner::DbInterner">DbInterner</a>&lt;'db&gt;,
+    trait_def_id: <a class="struct" href="../../hir_def/struct.TraitId.html" title="struct hir_def::TraitId">TraitId</a>,
+    value: T,
+    allow_self_projections: <a class="enum" href="enum.AllowSelfProjections.html" title="enum hir_analysis::dyn_compatibility::AllowSelfProjections">AllowSelfProjections</a>,
+) -&gt; <a class="primitive" href="https://doc.rust-lang.org/1.100.1/std/primitive.bool.html">bool</a></code></pre><details class="toggle top-doc" open><summary class="hideme"><span>Expand description</span></summary><div class="docblock"><p>Check if the given value contains illegal <code>Self</code> references.</p>
+<p>This is somewhat subtle. In general, we want to forbid references to <code>Self</code> in the
+argument and return types, since the value of <code>Self</code> is erased.</p>
+<p>However, there is one exception: It is ok to reference <code>Self</code> in order to access an
+associated type of the current trait, since we retain the value of those associated
+types in the trait object type itself.</p>
+<p>The same thing holds for associated consts under feature <code>min_generic_const_args</code>.</p>
+
+<div class="example-wrap ignore"><a href="#" class="tooltip" title="This example is not tested">ⓘ</a><pre class="rust rust-example-rendered"><code><span class="kw">trait </span>SuperTrait {
+    <span class="kw">type </span>X;
+}
+
+<span class="kw">trait </span>Trait : SuperTrait {
+    <span class="kw">type </span>Y;
+    <span class="kw">fn </span>foo(<span class="kw-2">&amp;</span><span class="self">self</span>, x: <span class="self">Self</span>) <span class="comment">// bad
+    </span><span class="kw">fn </span>foo(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="self">Self </span><span class="comment">// bad
+    </span><span class="kw">fn </span>foo(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="prelude-ty">Option</span>&lt;<span class="self">Self</span>&gt; <span class="comment">// bad
+    </span><span class="kw">fn </span>foo(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="self">Self</span>::Y <span class="comment">// OK, desugars to next example
+    </span><span class="kw">fn </span>foo(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; &lt;<span class="self">Self </span><span class="kw">as </span>Trait&gt;::Y <span class="comment">// OK
+    </span><span class="kw">fn </span>foo(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; <span class="self">Self</span>::X <span class="comment">// OK, desugars to next example
+    </span><span class="kw">fn </span>foo(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; &lt;<span class="self">Self </span><span class="kw">as </span>SuperTrait&gt;::X <span class="comment">// OK
+</span>}</code></pre></div>
+<p>However, it is not as simple as allowing <code>Self</code> in a projected
+type, because there are illegal ways to use <code>Self</code> as well:</p>
+
+<div class="example-wrap ignore"><a href="#" class="tooltip" title="This example is not tested">ⓘ</a><pre class="rust rust-example-rendered"><code><span class="kw">trait </span>Trait : SuperTrait {
+    ...
+    <span class="kw">fn </span>foo(<span class="kw-2">&amp;</span><span class="self">self</span>) -&gt; &lt;<span class="self">Self </span><span class="kw">as </span>SomeOtherTrait&gt;::X;
+}</code></pre></div>
+<p>Here we will not have the type of <code>X</code> recorded in the
+object type, and we cannot resolve <code>Self as SomeOtherTrait</code>
+without knowing what <code>Self</code> is.</p>
+</div></details></section></div></main></body></html>

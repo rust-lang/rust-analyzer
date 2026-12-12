@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["LayoutError"],"struct":["RustcEnumVariantIdx","RustcFieldIdx","TargetDataLayout"],"type":["Layout","TagEncoding","Variants"]};
