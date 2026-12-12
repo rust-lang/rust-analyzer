@@ -154,16 +154,16 @@ fn is_named_constructor(
         expr => Some(expr),
     }?;
     let expr = match expr {
-        ast::Expr::CallExpr(call) => match call.expr()? {
-            ast::Expr::PathExpr(path) => path,
-            _ => return None,
-        },
-        ast::Expr::PathExpr(path) => path,
+        ast::Expr::CallExpr(call) => call.expr()?,
+        _ => expr,
+    };
+    let path = match &expr {
+        ast::Expr::PathExpr(it) => it.path()?,
+        ast::Expr::RecordExpr(it) => it.path()?,
         _ => return None,
     };
-    let path = expr.path()?;
 
-    let callable = sema.type_of_expr(&ast::Expr::PathExpr(expr))?.original.as_callable(sema.db);
+    let callable = sema.type_of_expr(&expr)?.original.as_callable(sema.db);
     let callable_kind = callable.map(|it| it.kind());
     let qual_seg = match callable_kind {
         Some(hir::CallableKind::Function(_) | hir::CallableKind::TupleEnumVariant(_)) => {
@@ -794,6 +794,7 @@ mod x {
     };
 }
 struct Struct;
+struct Record { x: i32 };
 struct TupleStruct();
 
 impl Struct {
@@ -812,6 +813,8 @@ impl Generic<i32> {
     }
 }
 
+struct GenericRecord<T> { data: T }
+
 enum Enum {
     Variant(u32)
 }
@@ -827,6 +830,8 @@ fn main() {
     let strukt = x::y::Foo;
     let strukt = Struct;
     let strukt = Struct::new();
+    let strukt = Struct {};
+    let strukt = Record { x: 3 };
 
     let tuple_struct = TupleStruct();
 
@@ -837,6 +842,10 @@ fn main() {
     let generic2 = Generic::<i32>::new();
     let generic3 = <Generic<i32>>::new();
     let generic4 = Generic::<i32>(0);
+
+    let generic5 = GenericRecord { data: 0 };
+    //  ^^^^^^^^ GenericRecord<i32>
+    let generic6 = GenericRecord::<i32> { data: 0 };
 
 
     let option = Some(0);
@@ -882,6 +891,8 @@ impl Generic<i32> {
 
 fn main() {
     let strukt = Struct::new();
+     // ^^^^^^ Struct
+    let strukt = Struct {};
      // ^^^^^^ Struct
     let tuple_struct = TupleStruct();
      // ^^^^^^^^^^^^ TupleStruct
