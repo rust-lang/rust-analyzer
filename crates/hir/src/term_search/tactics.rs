@@ -574,8 +574,9 @@ pub(super) fn famous_types<'a, 'lt, 'db, DB: HirDatabase>(
     lookup: &'lt mut LookupTable<'db>,
 ) -> impl Iterator<Item = Expr<'db>> + use<'a, 'db, 'lt, DB> {
     let db = ctx.sema.db;
-    let bool_ty = BuiltinType::bool().ty(db);
-    let unit_ty = Type::new_unit(db);
+    let krate = ctx.scope.krate();
+    let bool_ty = BuiltinType::bool().ty(db, krate);
+    let unit_ty = Type::new_unit(db, krate);
     [
         Expr::FamousType { ty: bool_ty.clone(), value: "true" },
         Expr::FamousType { ty: bool_ty, value: "false" },
@@ -735,7 +736,7 @@ pub(super) fn make_tuple<'a, 'lt, 'db, DB: HirDatabase>(
                 .filter(|_| should_continue())
                 .map(|params| {
                     let tys: Vec<Type<'_>> = params.iter().map(|it| it.ty(db)).collect();
-                    let tuple_ty = Type::new_tuple(db, &tys);
+                    let tuple_ty = Type::new_tuple(db, &tys, ctx.scope.krate());
 
                     let expr = Expr::Tuple { ty: tuple_ty.clone(), params };
                     lookup.insert(tuple_ty, iter::once(expr.clone()));

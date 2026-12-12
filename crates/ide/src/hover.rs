@@ -485,7 +485,7 @@ pub(crate) fn hover_for_definition(
         Definition::Const(it) => Some(it.ty(db)),
         Definition::Static(it) => Some(it.ty(db)),
         Definition::TypeAlias(it) => Some(it.ty(db)),
-        Definition::BuiltinType(it) => Some(it.ty(db)),
+        Definition::BuiltinType(it) => sema.scope(scope_node).map(|scope| it.ty(db, scope.krate())),
         _ => None,
     };
     let notable_traits = def_ty.map(|ty| notable_traits(db, &ty)).unwrap_or_default();
@@ -707,7 +707,8 @@ fn walk_and_push_ty(
         } else if let Some(trait_) = t.as_associated_type_parent_trait(db) {
             push_new_def(trait_.into());
         } else if let Some(tp) = t.as_type_param(db) {
-            let sized_trait = hir::Trait::lang(db, t.krate(db), hir::LangItem::Sized);
+            let krate = t.krate(db);
+            let sized_trait = hir::Trait::lang(db, krate, hir::LangItem::Sized);
             tp.trait_bounds(db)
                 .into_iter()
                 .filter(|&it| Some(it) != sized_trait)
