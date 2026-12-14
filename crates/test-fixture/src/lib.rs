@@ -1006,7 +1006,7 @@ impl ProcMacroExpander for MirrorProcMacroExpander {
         fn traverse(builder: &mut TopSubtreeBuilder, iter: TtIter<'_>) {
             for tt in iter.collect_vec().into_iter().rev() {
                 match tt {
-                    TtElement::Leaf(leaf) => builder.push(leaf.clone()),
+                    TtElement::Leaf(leaf) => builder.push(leaf),
                     TtElement::Subtree(subtree, subtree_iter) => {
                         builder.open(subtree.delimiter.kind, subtree.delimiter.open);
                         traverse(builder, subtree_iter);

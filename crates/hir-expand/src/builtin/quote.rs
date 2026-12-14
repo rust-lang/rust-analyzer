@@ -169,7 +169,7 @@ impl ToTokenTree for crate::tt::TopSubtree {
 impl ToTokenTree for crate::tt::TtElement<'_> {
     fn to_tokens(self, _: Span, builder: &mut TopSubtreeBuilder) {
         match self {
-            crate::tt::TtElement::Leaf(leaf) => builder.push(leaf.clone()),
+            crate::tt::TtElement::Leaf(leaf) => builder.push(leaf),
             crate::tt::TtElement::Subtree(subtree, subtree_iter) => {
                 builder.open(subtree.delimiter.kind, subtree.delimiter.open);
                 builder.extend_with_tt(subtree_iter.remaining());

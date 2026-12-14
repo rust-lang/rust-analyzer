@@ -250,7 +250,7 @@ where
                 builder.open(delim, span);
                 continue;
             }
-            Some(leaf) => leaf.clone(),
+            Some(leaf) => *leaf,
             None => match token.kind(conv) {
                 // Desugar doc comments into doc attributes
                 kind @ (INNER_DOC_COMMENT | OUTER_DOC_COMMENT) => {

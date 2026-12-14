@@ -224,16 +224,16 @@ impl<'a> BindingsBuilder<'a> {
         for cmd in nodes {
             match cmd {
                 BindingKind::Empty(name) => {
-                    bindings.push_empty(name.clone());
+                    bindings.push_empty(*name);
                 }
                 BindingKind::Optional(name) => {
-                    bindings.push_optional(name.clone());
+                    bindings.push_optional(*name);
                 }
                 BindingKind::Fragment(name, fragment) => {
-                    bindings.inner.insert(name.clone(), Binding::Fragment(fragment.clone()));
+                    bindings.inner.insert(*name, Binding::Fragment(fragment.clone()));
                 }
                 BindingKind::Missing(name, kind) => {
-                    bindings.inner.insert(name.clone(), Binding::Missing(*kind));
+                    bindings.inner.insert(*name, Binding::Missing(*kind));
                 }
                 BindingKind::Nested(idx, nested_idx) => {
                     let mut nested_nodes = Vec::new();
@@ -243,7 +243,7 @@ impl<'a> BindingsBuilder<'a> {
                         for (key, value) in &iter.inner {
                             let bindings = bindings
                                 .inner
-                                .entry(key.clone())
+                                .entry(*key)
                                 .or_insert_with(|| Binding::Nested(Vec::new()));
 
                             if let Binding::Nested(it) = bindings {

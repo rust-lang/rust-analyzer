@@ -453,7 +453,7 @@ fn expand_var(
             // We just treat it a normal tokens
             builder.extend([
                 tt::Leaf::from(tt::Punct { char: '$', spacing: tt::Spacing::Alone, span: id }),
-                tt::Leaf::from(tt::Ident { sym: v.clone(), span: id, kind: tt::IdentKind::Normal }),
+                tt::Leaf::from(tt::Ident { sym: v, span: id, kind: tt::IdentKind::Normal }),
             ]);
             ExpandResult::ok(())
         }

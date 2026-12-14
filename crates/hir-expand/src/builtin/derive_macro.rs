@@ -1477,11 +1477,10 @@ fn coerce_pointee_expand(
 
     let self_for_traits2 = self_for_traits.clone();
     let krate = dollar_crate(span);
-    let krate2 = krate.clone();
     let dispatch_from_dyn = expand_simple_derive_with_parsed(
         span,
         info.clone(),
-        quote! {span => #krate2::ops::DispatchFromDyn<#self_for_traits2> },
+        quote! {span => #krate::ops::DispatchFromDyn<#self_for_traits2> },
         |_adt| quote! {span => },
         false,
         quote! {span => __S },

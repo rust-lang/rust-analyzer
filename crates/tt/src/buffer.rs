@@ -69,7 +69,7 @@ impl<'a> Cursor<'a> {
                 return None;
             }
         }
-        self.next.clone()
+        self.next
     }
 
     fn advance(&mut self) {
@@ -119,7 +119,7 @@ impl<'a> Cursor<'a> {
         }
         let mut buffer = self.buffer_after_current;
         let next_next = if self.advances_count + 1 < self.len { buffer.advance() } else { None };
-        self.next.clone().zip(next_next).and_then(|it| match it {
+        self.next.zip(next_next).and_then(|it| match it {
             (TokenTree::Leaf(a), TokenTree::Leaf(b)) => Some([a, b]),
             _ => None,
         })
