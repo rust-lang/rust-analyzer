@@ -1,7 +1,7 @@
 //! To make attribute macros work reliably when typing, we need to take care to
 //! fix up syntax errors in the code we're passing to them.
 
-use intern::sym;
+use intern::sym_ref;
 use rustc_hash::{FxHashMap, FxHashSet};
 use span::{
     ErasedFileAstId, FIXUP_ERASED_FILE_AST_ID_MARKER, ROOT_ERASED_FILE_AST_ID, Span, SpanAnchor,
@@ -27,7 +27,7 @@ use crate::{
 /// reverse those changes afterwards, and a token map.
 #[derive(Debug, Default)]
 pub(crate) struct SyntaxFixups {
-    pub(crate) append: FxHashMap<SyntaxElement, Vec<Leaf>>,
+    pub(crate) append: FxHashMap<SyntaxElement, Vec<Leaf<'static>>>,
     pub(crate) remove: FxHashSet<SyntaxElement>,
     pub(crate) undo_info: SyntaxFixupUndoInfo,
 }
@@ -81,7 +81,7 @@ pub(crate) fn fixup_syntax(
             original.push(original_tree);
             let span = span_map.span_for_range(node_range);
             let replacement = Leaf::Ident(Ident {
-                sym: sym::__ra_fixup,
+                sym: sym_ref::__ra_fixup,
                 span: Span {
                     range: TextRange::new(TextSize::new(idx), FIXUP_DUMMY_RANGE_END),
                     anchor: SpanAnchor { ast_id: FIXUP_DUMMY_AST_ID, ..span.anchor },
@@ -101,7 +101,7 @@ pub(crate) fn fixup_syntax(
                         // incomplete field access: some_expr.|
                         append.insert(node.clone().into(), vec![
                             Leaf::Ident(Ident {
-                                sym: sym::__ra_fixup,
+                                sym: sym_ref::__ra_fixup,
                                 span: fake_span(node_range),
                                 kind: tt::IdentKind::Normal
                             }),
@@ -140,7 +140,7 @@ pub(crate) fn fixup_syntax(
                         };
                         append.insert(if_token.into(), vec![
                             Leaf::Ident(Ident {
-                                sym: sym::__ra_fixup,
+                                sym: sym_ref::__ra_fixup,
                                 span: fake_span(node_range),
                                 kind: tt::IdentKind::Normal
                             }),
@@ -170,7 +170,7 @@ pub(crate) fn fixup_syntax(
                         };
                         append.insert(while_token.into(), vec![
                             Leaf::Ident(Ident {
-                                sym: sym::__ra_fixup,
+                                sym: sym_ref::__ra_fixup,
                                 span: fake_span(node_range),
                                 kind: tt::IdentKind::Normal
                             }),
@@ -215,7 +215,7 @@ pub(crate) fn fixup_syntax(
                         };
                         append.insert(match_token.into(), vec![
                             Leaf::Ident(Ident {
-                                sym: sym::__ra_fixup,
+                                sym: sym_ref::__ra_fixup,
                                 span: fake_span(node_range),
                                 kind: tt::IdentKind::Normal
                             }),
@@ -244,9 +244,9 @@ pub(crate) fn fixup_syntax(
                     };
 
                     let [pat, in_token, iter] = [
-                         sym::underscore,
-                         sym::in_,
-                         sym::__ra_fixup,
+                         sym_ref::underscore,
+                         sym_ref::in_,
+                         sym_ref::__ra_fixup,
                     ].map(|sym|
                         Leaf::Ident(Ident {
                             sym,
@@ -282,7 +282,7 @@ pub(crate) fn fixup_syntax(
                         && it.name_ref().is_some() && it.expr().is_none() {
                             append.insert(colon.into(), vec![
                                 Leaf::Ident(Ident {
-                                    sym: sym::__ra_fixup,
+                                    sym: sym_ref::__ra_fixup,
                                     span: fake_span(node_range),
                                     kind: tt::IdentKind::Normal
                                 })
@@ -294,7 +294,7 @@ pub(crate) fn fixup_syntax(
                         && it.segment().is_none() {
                             append.insert(colon.into(), vec![
                                 Leaf::Ident(Ident {
-                                    sym: sym::__ra_fixup,
+                                    sym: sym_ref::__ra_fixup,
                                     span: fake_span(node_range),
                                     kind: tt::IdentKind::Normal
                                 })
@@ -305,7 +305,7 @@ pub(crate) fn fixup_syntax(
                     if it.body().is_none() {
                         append.insert(node.into(), vec![
                             Leaf::Ident(Ident {
-                                sym: sym::__ra_fixup,
+                                sym: sym_ref::__ra_fixup,
                                 span: fake_span(node_range),
                                 kind: tt::IdentKind::Normal
                             })
@@ -408,7 +408,7 @@ mod tests {
 
     // The following three functions are only meant to check partial structural equivalence of
     // `TokenTree`s, see the last assertion in `check()`.
-    fn check_leaf_eq(a: &tt::Leaf, b: &tt::Leaf) -> bool {
+    fn check_leaf_eq(a: &tt::Leaf<'_>, b: &tt::Leaf<'_>) -> bool {
         match (a, b) {
             (tt::Leaf::Literal(a), tt::Leaf::Literal(b)) => a.text_and_suffix == b.text_and_suffix,
             (tt::Leaf::Punct(a), tt::Leaf::Punct(b)) => a.char == b.char,
@@ -425,7 +425,7 @@ mod tests {
                 .all(|(a, b)| check_tt_eq(&a, &b))
     }
 
-    fn check_tt_eq(a: &tt::TokenTree, b: &tt::TokenTree) -> bool {
+    fn check_tt_eq(a: &tt::TokenTree<'_>, b: &tt::TokenTree<'_>) -> bool {
         match (a, b) {
             (tt::TokenTree::Leaf(a), tt::TokenTree::Leaf(b)) => check_leaf_eq(a, b),
             (tt::TokenTree::Subtree(a), tt::TokenTree::Subtree(b)) => {

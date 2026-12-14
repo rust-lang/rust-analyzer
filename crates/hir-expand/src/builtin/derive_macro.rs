@@ -85,13 +85,13 @@ pub fn find_builtin_derive(ident: &name::Name) -> Option<BuiltinDeriveExpander> 
 
 #[derive(Clone)]
 enum VariantShape {
-    Struct(Vec<tt::Ident>),
+    Struct(Vec<tt::OwnedIdent>),
     Tuple(usize),
     Unit,
 }
 
-fn tuple_field_iterator(span: Span, n: usize) -> impl Iterator<Item = tt::Ident> {
-    (0..n).map(move |it| tt::Ident::new(&format!("f{it}"), span))
+fn tuple_field_iterator(span: Span, n: usize) -> impl Iterator<Item = tt::OwnedIdent> {
+    (0..n).map(move |it| tt::OwnedIdent::new(&format!("f{it}"), span))
 }
 
 impl VariantShape {
@@ -99,7 +99,7 @@ impl VariantShape {
         self.as_pattern_map(path, span, |it| quote!(span => #it))
     }
 
-    fn field_names(&self, span: Span) -> Vec<tt::Ident> {
+    fn field_names(&self, span: Span) -> Vec<tt::OwnedIdent> {
         match self {
             VariantShape::Struct(s) => s.clone(),
             VariantShape::Tuple(n) => tuple_field_iterator(span, *n).collect(),
@@ -111,7 +111,7 @@ impl VariantShape {
         &self,
         path: tt::TopSubtree,
         span: Span,
-        field_map: impl Fn(&tt::Ident) -> tt::TopSubtree,
+        field_map: impl Fn(&tt::OwnedIdent) -> tt::TopSubtree,
     ) -> tt::TopSubtree {
         match self {
             VariantShape::Struct(fields) => {
@@ -160,16 +160,16 @@ impl VariantShape {
 #[derive(Clone)]
 enum AdtShape {
     Struct(VariantShape),
-    Enum { variants: Vec<(tt::Ident, VariantShape)>, default_variant: Option<usize> },
+    Enum { variants: Vec<(tt::OwnedIdent, VariantShape)>, default_variant: Option<usize> },
     Union,
 }
 
 impl AdtShape {
-    fn as_pattern(&self, span: Span, name: &tt::Ident) -> Vec<tt::TopSubtree> {
+    fn as_pattern(&self, span: Span, name: &tt::OwnedIdent) -> Vec<tt::TopSubtree> {
         self.as_pattern_map(name, |it| quote!(span =>#it), span)
     }
 
-    fn field_names(&self, span: Span) -> Vec<Vec<tt::Ident>> {
+    fn field_names(&self, span: Span) -> Vec<Vec<tt::OwnedIdent>> {
         match self {
             AdtShape::Struct(s) => {
                 vec![s.field_names(span)]
@@ -186,8 +186,8 @@ impl AdtShape {
 
     fn as_pattern_map(
         &self,
-        name: &tt::Ident,
-        field_map: impl Fn(&tt::Ident) -> tt::TopSubtree,
+        name: &tt::OwnedIdent,
+        field_map: impl Fn(&tt::OwnedIdent) -> tt::TopSubtree,
         span: Span,
     ) -> Vec<tt::TopSubtree> {
         match self {
@@ -210,7 +210,7 @@ impl AdtShape {
 
 #[derive(Clone)]
 struct BasicAdtInfo {
-    name: tt::Ident,
+    name: tt::OwnedIdent,
     shape: AdtShape,
     /// first field is the name, and
     /// second field is `Some(ty)` if it's a const param of type `ty`, `None` if it's a type param.
@@ -407,14 +407,14 @@ fn name_to_token(
     call_site: Span,
     token_map: &ExpansionSpanMap,
     name: Option<ast::Name>,
-) -> Result<tt::Ident, ExpandError> {
+) -> Result<tt::OwnedIdent, ExpandError> {
     let name = name.ok_or_else(|| {
         debug!("parsed item has no name");
         ExpandError::other(call_site, "missing name")
     })?;
     let span = token_map.span_at(name.syntax().text_range().start());
 
-    let name_token = tt::Ident::new(name.text(), span);
+    let name_token = tt::OwnedIdent::new(name.text(), span);
     Ok(name_token)
 }
 
@@ -951,14 +951,16 @@ fn partial_eq_expand(
                     }
                     [first, rest @ ..] => {
                         let rest = rest.iter().map(|it| {
-                            let t1 = tt::Ident::new(&format!("{}_self", it.sym), it.span);
-                            let t2 = tt::Ident::new(&format!("{}_other", it.sym), it.span);
+                            let t1 = tt::OwnedIdent::new(&format!("{}_self", it.sym), it.span);
+                            let t2 = tt::OwnedIdent::new(&format!("{}_other", it.sym), it.span);
                             let and_and = and_and(span);
                             quote!(span =>#and_and #t1 .eq( #t2 ))
                         });
                         let first = {
-                            let t1 = tt::Ident::new(&format!("{}_self", first.sym), first.span);
-                            let t2 = tt::Ident::new(&format!("{}_other", first.sym), first.span);
+                            let t1 =
+                                tt::OwnedIdent::new(&format!("{}_self", first.sym), first.span);
+                            let t2 =
+                                tt::OwnedIdent::new(&format!("{}_other", first.sym), first.span);
                             quote!(span =>#t1 .eq( #t2 ))
                         };
                         quote!(span =>#first # #rest)
@@ -982,13 +984,13 @@ fn partial_eq_expand(
 
 fn self_and_other_patterns(
     adt: &BasicAdtInfo,
-    name: &tt::Ident,
+    name: &tt::OwnedIdent,
     span: Span,
 ) -> (Vec<tt::TopSubtree>, Vec<tt::TopSubtree>) {
     let self_patterns = adt.shape.as_pattern_map(
         name,
         |it| {
-            let t = tt::Ident::new(&format!("{}_self", it.sym), it.span);
+            let t = tt::OwnedIdent::new(&format!("{}_self", it.sym), it.span);
             quote!(span =>#t)
         },
         span,
@@ -996,7 +998,7 @@ fn self_and_other_patterns(
     let other_patterns = adt.shape.as_pattern_map(
         name,
         |it| {
-            let t = tt::Ident::new(&format!("{}_other", it.sym), it.span);
+            let t = tt::OwnedIdent::new(&format!("{}_other", it.sym), it.span);
             quote!(span =>#t)
         },
         span,
@@ -1012,7 +1014,7 @@ fn ord_expand(
     let krate = &dollar_crate(span);
     expand_simple_derive(db, span, tt, quote! {span => #krate::cmp::Ord }, false, |adt| {
         fn compare(
-            krate: &tt::Ident,
+            krate: &tt::Ident<'_>,
             left: tt::TopSubtree,
             right: tt::TopSubtree,
             rest: tt::TopSubtree,
@@ -1034,8 +1036,8 @@ fn ord_expand(
             |(pat1, pat2, fields)| {
                 let mut body = quote!(span =>#krate::cmp::Ordering::Equal);
                 for f in fields.into_iter().rev() {
-                    let t1 = tt::Ident::new(&format!("{}_self", f.sym), f.span);
-                    let t2 = tt::Ident::new(&format!("{}_other", f.sym), f.span);
+                    let t1 = tt::OwnedIdent::new(&format!("{}_self", f.sym), f.span);
+                    let t2 = tt::OwnedIdent::new(&format!("{}_other", f.sym), f.span);
                     body = compare(krate, quote!(span =>#t1), quote!(span =>#t2), body, span);
                 }
                 let fat_arrow = fat_arrow(span);
@@ -1070,7 +1072,7 @@ fn partial_ord_expand(
     let krate = &dollar_crate(span);
     expand_simple_derive(db, span, tt, quote! {span => #krate::cmp::PartialOrd }, false, |adt| {
         fn compare(
-            krate: &tt::Ident,
+            krate: &tt::Ident<'_>,
             left: tt::TopSubtree,
             right: tt::TopSubtree,
             rest: tt::TopSubtree,
@@ -1096,8 +1098,8 @@ fn partial_ord_expand(
                 let mut body =
                     quote!(span =>#krate::option::Option::Some(#krate::cmp::Ordering::Equal));
                 for f in fields.into_iter().rev() {
-                    let t1 = tt::Ident::new(&format!("{}_self", f.sym), f.span);
-                    let t2 = tt::Ident::new(&format!("{}_other", f.sym), f.span);
+                    let t1 = tt::OwnedIdent::new(&format!("{}_self", f.sym), f.span);
+                    let t2 = tt::OwnedIdent::new(&format!("{}_other", f.sym), f.span);
                     body = compare(krate, quote!(span =>#t1), quote!(span =>#t2), body, span);
                 }
                 let fat_arrow = fat_arrow(span);
@@ -1475,11 +1477,10 @@ fn coerce_pointee_expand(
 
     let self_for_traits2 = self_for_traits.clone();
     let krate = dollar_crate(span);
-    let krate2 = krate.clone();
     let dispatch_from_dyn = expand_simple_derive_with_parsed(
         span,
         info.clone(),
-        quote! {span => #krate2::ops::DispatchFromDyn<#self_for_traits2> },
+        quote! {span => #krate::ops::DispatchFromDyn<#self_for_traits2> },
         |_adt| quote! {span => },
         false,
         quote! {span => __S },

@@ -320,7 +320,7 @@ impl<'db> DefCollector<'db> {
                 }
                 () if *attr_name == sym::register_tool => {
                     if let Some(ident) = attr.single_ident_value() {
-                        crate_data.registered_tools.push(ident.sym.clone());
+                        crate_data.registered_tools.push(ident.sym.to_owned());
                         cov_mark::hit!(register_tool);
                     }
                 }

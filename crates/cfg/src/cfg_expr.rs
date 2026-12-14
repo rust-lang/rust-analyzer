@@ -174,12 +174,12 @@ impl CfgExpr {
 
 #[cfg(feature = "tt")]
 fn next_cfg_expr(it: &mut tt::iter::TtIter<'_>) -> Option<CfgExpr> {
-    use intern::sym;
+    use intern::sym_ref;
     use tt::iter::TtElement;
 
     let name = match it.next() {
         None => return None,
-        Some(TtElement::Leaf(tt::Leaf::Ident(ident))) => ident.sym.clone(),
+        Some(TtElement::Leaf(tt::Leaf::Ident(ident))) => ident.sym,
         Some(_) => return Some(CfgExpr::Invalid),
     };
 
@@ -197,7 +197,7 @@ fn next_cfg_expr(it: &mut tt::iter::TtIter<'_>) -> Option<CfgExpr> {
                 Some(tt::TtElement::Leaf(tt::Leaf::Literal(literal))) => {
                     it.next();
                     it.next();
-                    CfgAtom::KeyValue { key: name, value: Symbol::intern(literal.text()) }.into()
+                    CfgAtom::KeyValue { key: name.to_owned(), value: Symbol::intern(literal.text()) }.into()
                 }
                 _ => return Some(CfgExpr::Invalid),
             }
@@ -206,15 +206,15 @@ fn next_cfg_expr(it: &mut tt::iter::TtIter<'_>) -> Option<CfgExpr> {
             it.next();
             let mut subs = std::iter::from_fn(|| next_cfg_expr(&mut sub_it));
             match name {
-                s if s == sym::all => CfgExpr::All(subs.collect()),
-                s if s == sym::any => CfgExpr::Any(subs.collect()),
-                s if s == sym::not => {
+                s if s == sym_ref::all => CfgExpr::All(subs.collect()),
+                s if s == sym_ref::any => CfgExpr::Any(subs.collect()),
+                s if s == sym_ref::not => {
                     CfgExpr::Not(Box::new(subs.next().unwrap_or(CfgExpr::Invalid)))
                 }
                 _ => CfgExpr::Invalid,
             }
         }
-        _ => CfgAtom::Flag(name).into(),
+        _ => CfgAtom::Flag(name.to_owned()).into(),
     };
 
     // Eat comma separator

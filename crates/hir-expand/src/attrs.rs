@@ -223,7 +223,7 @@ pub struct Attr {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum AttrInput {
     /// `#[attr = "string"]`
-    Literal(tt::Literal),
+    Literal(tt::OwnedLiteral),
     /// `#[attr(subtree)]`
     TokenTree(tt::TopSubtree),
 }
@@ -242,7 +242,7 @@ impl Attr {
     pub fn string_value(&self) -> Option<&str> {
         match self.input.as_deref()? {
             AttrInput::Literal(
-                lit @ tt::Literal { kind: tt::LitKind::Str | tt::LitKind::StrRaw(_), .. },
+                lit @ tt::OwnedLiteral { kind: tt::LitKind::Str | tt::LitKind::StrRaw(_), .. },
             ) => Some(lit.text()),
             _ => None,
         }
@@ -252,7 +252,9 @@ impl Attr {
     pub fn string_value_with_span(&self) -> Option<(&str, span::Span)> {
         match self.input.as_deref()? {
             AttrInput::Literal(
-                lit @ tt::Literal { kind: tt::LitKind::Str | tt::LitKind::StrRaw(_), span, .. },
+                lit @ tt::OwnedLiteral {
+                    kind: tt::LitKind::Str | tt::LitKind::StrRaw(_), span, ..
+                },
             ) => Some((lit.text(), *span)),
             _ => None,
         }
@@ -260,10 +262,10 @@ impl Attr {
 
     pub fn string_value_unescape(&self) -> Option<Cow<'_, str>> {
         match self.input.as_deref()? {
-            AttrInput::Literal(lit @ tt::Literal { kind: tt::LitKind::StrRaw(_), .. }) => {
+            AttrInput::Literal(lit @ tt::OwnedLiteral { kind: tt::LitKind::StrRaw(_), .. }) => {
                 Some(Cow::Borrowed(lit.text()))
             }
-            AttrInput::Literal(lit @ tt::Literal { kind: tt::LitKind::Str, .. }) => {
+            AttrInput::Literal(lit @ tt::OwnedLiteral { kind: tt::LitKind::Str, .. }) => {
                 unescape(lit.text())
             }
             _ => None,
@@ -271,7 +273,7 @@ impl Attr {
     }
 
     /// #[path(ident)]
-    pub fn single_ident_value(&self) -> Option<tt::Ident> {
+    pub fn single_ident_value(&self) -> Option<tt::Ident<'_>> {
         match self.input.as_deref()? {
             AttrInput::TokenTree(tt) => match tt.token_trees().iter().collect_array() {
                 Some([tt::TtElement::Leaf(tt::Leaf::Ident(ident))]) => Some(ident),

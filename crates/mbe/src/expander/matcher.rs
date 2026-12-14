@@ -61,7 +61,7 @@
 
 use std::{rc::Rc, sync::Arc};
 
-use intern::{Symbol, sym};
+use intern::{SymbolRef, sym_ref};
 use smallvec::{SmallVec, smallvec};
 use tt::{
     DelimSpan,
@@ -76,11 +76,11 @@ use crate::{
 };
 
 impl<'a> Bindings<'a> {
-    fn push_optional(&mut self, name: Symbol) {
+    fn push_optional(&mut self, name: SymbolRef<'a>) {
         self.inner.insert(name, Binding::Fragment(Fragment::Empty));
     }
 
-    fn push_empty(&mut self, name: Symbol) {
+    fn push_empty(&mut self, name: SymbolRef<'a>) {
         self.inner.insert(name, Binding::Empty);
     }
 
@@ -133,10 +133,10 @@ pub(super) fn match_<'t>(
 
 #[derive(Debug, Clone)]
 enum BindingKind<'a> {
-    Empty(Symbol),
-    Optional(Symbol),
-    Fragment(Symbol, Fragment<'a>),
-    Missing(Symbol, MetaVarKind),
+    Empty(SymbolRef<'a>),
+    Optional(SymbolRef<'a>),
+    Fragment(SymbolRef<'a>, Fragment<'a>),
+    Missing(SymbolRef<'a>, MetaVarKind),
     Nested(usize, usize),
 }
 
@@ -184,21 +184,20 @@ impl<'a> BindingsBuilder<'a> {
         }
     }
 
-    fn push_empty(&mut self, idx: &mut BindingsIdx, var: &Symbol) {
-        self.nodes[idx.0].push(LinkNode::Node(Rc::new(BindingKind::Empty(var.clone()))));
+    fn push_empty(&mut self, idx: &mut BindingsIdx, var: SymbolRef<'a>) {
+        self.nodes[idx.0].push(LinkNode::Node(Rc::new(BindingKind::Empty(var))));
     }
 
-    fn push_optional(&mut self, idx: &mut BindingsIdx, var: &Symbol) {
-        self.nodes[idx.0].push(LinkNode::Node(Rc::new(BindingKind::Optional(var.clone()))));
+    fn push_optional(&mut self, idx: &mut BindingsIdx, var: SymbolRef<'a>) {
+        self.nodes[idx.0].push(LinkNode::Node(Rc::new(BindingKind::Optional(var))));
     }
 
-    fn push_fragment(&mut self, idx: &mut BindingsIdx, var: &Symbol, fragment: Fragment<'a>) {
-        self.nodes[idx.0]
-            .push(LinkNode::Node(Rc::new(BindingKind::Fragment(var.clone(), fragment))));
+    fn push_fragment(&mut self, idx: &mut BindingsIdx, var: SymbolRef<'a>, fragment: Fragment<'a>) {
+        self.nodes[idx.0].push(LinkNode::Node(Rc::new(BindingKind::Fragment(var, fragment))));
     }
 
-    fn push_missing(&mut self, idx: &mut BindingsIdx, var: &Symbol, kind: MetaVarKind) {
-        self.nodes[idx.0].push(LinkNode::Node(Rc::new(BindingKind::Missing(var.clone(), kind))));
+    fn push_missing(&mut self, idx: &mut BindingsIdx, var: SymbolRef<'a>, kind: MetaVarKind) {
+        self.nodes[idx.0].push(LinkNode::Node(Rc::new(BindingKind::Missing(var, kind))));
     }
 
     fn push_nested(&mut self, parent: &mut BindingsIdx, child: &BindingsIdx) {
@@ -225,16 +224,16 @@ impl<'a> BindingsBuilder<'a> {
         for cmd in nodes {
             match cmd {
                 BindingKind::Empty(name) => {
-                    bindings.push_empty(name.clone());
+                    bindings.push_empty(*name);
                 }
                 BindingKind::Optional(name) => {
-                    bindings.push_optional(name.clone());
+                    bindings.push_optional(*name);
                 }
                 BindingKind::Fragment(name, fragment) => {
-                    bindings.inner.insert(name.clone(), Binding::Fragment(fragment.clone()));
+                    bindings.inner.insert(*name, Binding::Fragment(fragment.clone()));
                 }
                 BindingKind::Missing(name, kind) => {
-                    bindings.inner.insert(name.clone(), Binding::Missing(*kind));
+                    bindings.inner.insert(*name, Binding::Missing(*kind));
                 }
                 BindingKind::Nested(idx, nested_idx) => {
                     let mut nested_nodes = Vec::new();
@@ -244,7 +243,7 @@ impl<'a> BindingsBuilder<'a> {
                         for (key, value) in &iter.inner {
                             let bindings = bindings
                                 .inner
-                                .entry(key.clone())
+                                .entry(*key)
                                 .or_insert_with(|| Binding::Nested(Vec::new()));
 
                             if let Binding::Nested(it) = bindings {
@@ -456,7 +455,7 @@ fn match_loop_inner<'t>(
                     new_item.dot.next();
                     collect_vars(
                         &mut |s| {
-                            bindings_builder.push_empty(&mut new_item.bindings, &s);
+                            bindings_builder.push_empty(&mut new_item.bindings, s);
                         },
                         tokens,
                     );
@@ -494,7 +493,7 @@ fn match_loop_inner<'t>(
                                 item.meta_result = Some((fork, match_res.map(Some)));
                                 try_push!(bb_items, item);
                             } else {
-                                bindings_builder.push_optional(&mut item.bindings, name);
+                                bindings_builder.push_optional(&mut item.bindings, name.as_ref());
                                 item.dot.next();
                                 cur_items.push(item);
                             }
@@ -504,11 +503,15 @@ fn match_loop_inner<'t>(
                             if !match_res.value.is_empty() {
                                 bindings_builder.push_fragment(
                                     &mut item.bindings,
-                                    name,
+                                    name.as_ref(),
                                     match_res.value,
                                 )
                             } else {
-                                bindings_builder.push_missing(&mut item.bindings, name, kind)
+                                bindings_builder.push_missing(
+                                    &mut item.bindings,
+                                    name.as_ref(),
+                                    kind,
+                                )
                             }
                             item.is_error = true;
                             error_items.push(item);
@@ -751,10 +754,10 @@ fn match_loop<'t>(
                 let (iter, match_res) = item.meta_result.take().unwrap();
                 match match_res.value {
                     Some(fragment) => {
-                        bindings_builder.push_fragment(&mut item.bindings, name, fragment);
+                        bindings_builder.push_fragment(&mut item.bindings, name.as_ref(), fragment);
                     }
                     None if match_res.err.is_none() => {
-                        bindings_builder.push_optional(&mut item.bindings, name);
+                        bindings_builder.push_optional(&mut item.bindings, name.as_ref());
                     }
                     None => {}
                 }
@@ -794,13 +797,14 @@ fn match_meta_var<'t>(
             // [1]: https://github.com/rust-lang/rust/blob/f0c4da499/compiler/rustc_expand/src/mbe/macro_parser.rs#L576
             match input.peek() {
                 Some(TtElement::Leaf(tt::Leaf::Ident(it))) => {
-                    let is_err = if it.kind != tt::IdentKind::Raw
-                        && matches!(expr, ExprKind::Expr2021)
-                    {
-                        it.sym == sym::underscore || it.sym == sym::let_ || it.sym == sym::const_
-                    } else {
-                        it.sym == sym::let_
-                    };
+                    let is_err =
+                        if it.kind != tt::IdentKind::Raw && matches!(expr, ExprKind::Expr2021) {
+                            it.sym == sym_ref::underscore
+                                || it.sym == sym_ref::let_
+                                || it.sym == sym_ref::const_
+                        } else {
+                            it.sym == sym_ref::let_
+                        };
                     if is_err {
                         return ExpandResult::only_err(ExpandError::new(
                             it.span,
@@ -867,10 +871,10 @@ fn match_meta_var<'t>(
         .map(|tree| Fragment::Tokens { tree, origin })
 }
 
-fn collect_vars(collector_fun: &mut impl FnMut(Symbol), pattern: &MetaTemplate) {
+fn collect_vars<'a>(collector_fun: &mut impl FnMut(SymbolRef<'a>), pattern: &'a MetaTemplate) {
     for op in pattern.iter() {
         match op {
-            Op::Var { name, .. } => collector_fun(name.clone()),
+            Op::Var { name, .. } => collector_fun(name.as_ref()),
             Op::Subtree { tokens, .. } => collect_vars(collector_fun, tokens),
             Op::Repeat { tokens, .. } => collect_vars(collector_fun, tokens),
             Op::Literal(_) | Op::Ident(_) | Op::Punct(_) => {}
@@ -998,7 +1002,7 @@ fn expect_tt(iter: &mut TtIter<'_>) -> Result<(), ()> {
     Ok(())
 }
 
-fn expect_lifetime<'a>(iter: &mut TtIter<'a>) -> Result<tt::Ident, ()> {
+fn expect_lifetime<'a>(iter: &mut TtIter<'a>) -> Result<tt::Ident<'a>, ()> {
     let punct = iter.expect_single_punct()?;
     if punct.char != '\'' {
         return Err(());

@@ -1,14 +1,16 @@
 //! Conversion from/to the flat tree for rust-analyzer.
 
-use tt::Span;
+use intern::SymbolRef;
+use tt::{OwnedTokenTree, Span};
 
 use crate::flat::{FlatTree, ReaderTrait, SpanDataIndexMap, SubtreeOrLeafRef, WriterTrait};
 
 struct Writer;
 
 impl<'a> WriterTrait<'a, Span> for Writer {
+    type Symbol = SymbolRef<'a>;
     type Subtree = (tt::Subtree, tt::TtIter<'a>);
-    type Leaf = tt::Leaf;
+    type Leaf = tt::Leaf<'a>;
 
     type SubtreeIter = tt::TtIter<'a>;
 
@@ -28,19 +30,19 @@ impl<'a> WriterTrait<'a, Span> for Writer {
 struct Reader;
 
 impl ReaderTrait<Span> for Reader {
-    type TokenTree = tt::TokenTree;
+    type TokenTree = OwnedTokenTree;
 
-    fn leaf(leaf: tt::Leaf<Span>) -> Self::TokenTree {
-        tt::TokenTree::Leaf(leaf)
+    fn leaf(leaf: tt::OwnedLeaf) -> Self::TokenTree {
+        OwnedTokenTree::Leaf(leaf)
     }
 
     fn append_subtree(
         delimiter: tt::Delimiter,
-        children: Vec<tt::TokenTree>,
-        insert_into: &mut Vec<tt::TokenTree>,
+        children: Vec<OwnedTokenTree>,
+        insert_into: &mut Vec<OwnedTokenTree>,
     ) {
         insert_into
-            .push(tt::TokenTree::Subtree(tt::Subtree { delimiter, len: children.len() as u32 }));
+            .push(OwnedTokenTree::Subtree(tt::Subtree { delimiter, len: children.len() as u32 }));
         insert_into.extend(children);
     }
 }
@@ -59,15 +61,9 @@ impl FlatTree {
     }
 
     pub fn to_subtree(self, version: u32, span_data_table: &SpanDataIndexMap) -> tt::TopSubtree {
-        let (top_delimiter, mut top_children) =
+        let (top_delimiter, top_children) =
             self.from_flat_tree::<Span, Reader>(version, span_data_table);
-        top_children.insert(
-            0,
-            tt::TokenTree::Subtree(tt::Subtree {
-                delimiter: top_delimiter,
-                len: top_children.len() as u32,
-            }),
-        );
-        tt::TopSubtree::from_serialized(top_children)
+        let top_subtree = tt::Subtree { delimiter: top_delimiter, len: top_children.len() as u32 };
+        tt::TopSubtree::from_serialized_with_top_subtree(top_subtree, top_children)
     }
 }

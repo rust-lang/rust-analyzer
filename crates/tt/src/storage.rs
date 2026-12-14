@@ -12,13 +12,14 @@ use std::{assert_matches, collections::hash_map, fmt::Debug, hint::cold_path, me
 #[cfg(all(debug_assertions, not(miri)))]
 use std::cell::Cell;
 
-use intern::Symbol;
+use intern::{Symbol, SymbolLike, SymbolRef};
 use rustc_hash::FxHashMap;
 use span::{Span, SpanAnchor, SyntaxContext, TextRange, TextSize};
 
 use crate::{
-    DelimSpan, Delimiter, DelimiterKind, Ident, IdentKind, Leaf, LitKind, Literal, Punct, Spacing,
-    Subtree, SubtreeView, TokenTree, TokenTreesView, TtIter,
+    DelimSpan, Delimiter, DelimiterKind, GenericTokenTree, Ident, IdentKind, Leaf, LitKind,
+    Literal, OwnedLeaf, OwnedTokenTree, Punct, Spacing, Subtree, SubtreeView, TokenTree,
+    TokenTreesView, TtIter,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -308,11 +309,11 @@ unsafe fn encode_extended_span(
 #[must_use]
 unsafe fn encode_symbol<'a>(
     mut ptr: BufferWriter<'a>,
-    symbol: &Symbol,
+    symbol: SymbolRef<'_>,
     tag: u32,
     symbols_map: &FxHashMap<Symbol, usize>,
 ) -> BufferWriter<'a> {
-    let symbol_idx = symbols_map[symbol] as u32;
+    let symbol_idx = symbols_map[&symbol] as u32;
     unsafe {
         if symbol_idx <= n_bits_mask(6) {
             ptr.write::<u8>(((symbol_idx << 2) | tag) as u8);
@@ -331,7 +332,7 @@ unsafe fn encode_symbol<'a>(
 #[must_use]
 unsafe fn encode<'a>(
     mut ptr: BufferWriter<'a>,
-    tt: TokenTree,
+    tt: TokenTree<'_>,
     span_parts_map: &FxHashMap<CompressedSpanPart, usize>,
     byte_size_after: &mut [u32],
     symbols_map: &FxHashMap<Symbol, usize>,
@@ -359,7 +360,7 @@ unsafe fn encode<'a>(
                 if is_not_normal {
                     ptr.write::<u8>(kind as u8);
                 }
-                ptr = encode_symbol(ptr, &sym, u32::from(is_not_normal), symbols_map);
+                ptr = encode_symbol(ptr, sym, u32::from(is_not_normal), symbols_map);
                 ptr = encode_span(ptr, &span, span_parts_map, 0b10, false);
             }
             TokenTree::Leaf(Leaf::Literal(Literal { text_and_suffix, span, kind, suffix_len })) => {
@@ -375,7 +376,7 @@ unsafe fn encode<'a>(
                         _ => unreachable!(),
                     };
                     control_byte |= suffix_len << 4;
-                    ptr = encode_symbol(ptr, &text_and_suffix, 0, symbols_map);
+                    ptr = encode_symbol(ptr, text_and_suffix, 0, symbols_map);
                     ptr.write::<u8>(control_byte);
                 } else {
                     // Literal, format 2.
@@ -394,7 +395,7 @@ unsafe fn encode<'a>(
                         LitKind::Err(()) => (10, None),
                     };
                     control_byte |= kind << 3;
-                    ptr = encode_symbol(ptr, &text_and_suffix, 0, symbols_map);
+                    ptr = encode_symbol(ptr, text_and_suffix, 0, symbols_map);
                     ptr.write::<u8>(suffix_len);
                     if let Some(raw_count) = raw_count {
                         ptr.write::<u8>(raw_count);
@@ -568,92 +569,99 @@ unsafe fn change_root_spans(
 const BIGGEST_POSSIBLE_TT_ENCODING: usize =
     2 * 3 * size_of::<u32>() + size_of::<u8>() + size_of::<u32>() + size_of::<u32>();
 
-fn encode_all(
-    tts: std::vec::IntoIter<TokenTree>,
-    mut compressed_span_frequencies: FxHashMap<CompressedSpanPart, usize>,
-    mut symbol_frequencies: FxHashMap<Symbol, usize>,
+fn encode_all<S: SymbolLike>(
+    top_subtree: Subtree,
+    tts: std::vec::IntoIter<GenericTokenTree<S>>,
+    span_parts: Box<[CompressedSpanPart]>,
+    span_parts_map: &FxHashMap<CompressedSpanPart, usize>,
+    symbols: Box<[Symbol]>,
+    symbols_map: &FxHashMap<Symbol, usize>,
 ) -> TopSubtree {
-    let tts_len = tts.len();
-    let mut token_trees = tts.enumerate();
-    let Some((_, TokenTree::Subtree(top_subtree))) = token_trees.next() else {
-        panic!("must always have a top subtree");
-    };
-
-    let (span_parts, span_parts_map) = {
-        let mut compressed_spans = compressed_span_frequencies
-            .keys()
-            .copied()
-            .chain([
-                CompressedSpanPart::from_span(&top_subtree.delimiter.open),
-                CompressedSpanPart::from_span(&top_subtree.delimiter.close),
-            ])
-            .collect::<Box<[_]>>();
-        {
-            // For this purpose, do not consider the top delimiters. They should stay last and not affect the other spans,
-            // since we might want to change them.
-            let len = compressed_spans.len();
-            let compressed_spans = &mut compressed_spans[..len - 2];
-            // No need sort if there is already enough space for everyone to be encoded efficiently.
-            if compressed_span_frequencies.len() > n_bits_mask(4) as usize {
-                // We want more used spans to have lower indices, so they can be encoded more efficiently.
-                compressed_spans.sort_unstable_by_key(|span| {
-                    std::cmp::Reverse(compressed_span_frequencies[span])
-                });
-            }
-            for (index, span) in compressed_spans.iter().enumerate() {
-                *compressed_span_frequencies.get_mut(span).unwrap() = index;
-            }
-        }
-        (compressed_spans, compressed_span_frequencies)
-    };
-
-    let (symbols, symbols_map) = {
-        let mut symbols = symbol_frequencies.keys().cloned().collect::<Box<[_]>>();
-        // No need sort if there is already enough space for everyone to be encoded efficiently.
-        if symbol_frequencies.len() > n_bits_mask(6) as usize {
-            // We want more used spans to have lower indices, so they can be encoded more efficiently.
-            symbols.sort_unstable_by_key(|symbol| std::cmp::Reverse(symbol_frequencies[symbol]));
-        }
-        for (index, span) in symbols.iter().enumerate() {
-            *symbol_frequencies.get_mut(span).unwrap() = index;
-        }
-        (symbols, symbol_frequencies)
-    };
-
+    let tts_len = tts.len() + 1; // +1 for the top subtree.
     // +1 because each `encode()` calls reads the previous value.
     let mut byte_size_after = vec![0u32; tts_len + 1];
     let bytes_capacity = tts_len * BIGGEST_POSSIBLE_TT_ENCODING;
     unsafe {
         let mut temp_buffer = UninitBuffer::new(bytes_capacity);
         let mut ptr = temp_buffer.writer();
-        for (index, tt) in token_trees.rev() {
-            ptr = encode(ptr, tt, &span_parts_map, &mut byte_size_after[index..], &symbols_map);
+        for (index, tt) in tts.enumerate().rev() {
+            let index = index + 1; // +1 for the top subtree.
+            ptr = encode(
+                ptr,
+                tt.as_ref(),
+                span_parts_map,
+                &mut byte_size_after[index..],
+                symbols_map,
+            );
         }
         ptr = encode_top_subtree(ptr, top_subtree, (span_parts.len() - 2) as u32, &byte_size_after);
 
         let writer_finish = ptr.finish();
         let buffer = temp_buffer.finish(writer_finish);
 
-        TopSubtree { buffer, span_parts, len: tts_len, symbols }
+        TopSubtree { buffer, span_parts, symbols, len: tts_len }
     }
 }
 
-fn compute_span_frequencies_and_symbols(
-    tts: &[TokenTree],
-) -> (FxHashMap<CompressedSpanPart, usize>, FxHashMap<Symbol, usize>) {
+fn compute_span_parts(
+    compressed_span_frequencies: &mut FxHashMap<CompressedSpanPart, usize>,
+    top_delimiter: &Delimiter,
+) -> Box<[CompressedSpanPart]> {
+    let mut compressed_spans = compressed_span_frequencies
+        .keys()
+        .copied()
+        .chain([
+            CompressedSpanPart::from_span(&top_delimiter.open),
+            CompressedSpanPart::from_span(&top_delimiter.close),
+        ])
+        .collect::<Box<[_]>>();
+    {
+        // For this purpose, do not consider the top delimiters. They should stay last and not affect the other spans,
+        // since we might want to change them.
+        let len = compressed_spans.len();
+        let compressed_spans = &mut compressed_spans[..len - 2];
+        // No need sort if there is already enough space for everyone to be encoded efficiently.
+        if compressed_span_frequencies.len() > n_bits_mask(4) as usize {
+            // We want more used spans to have lower indices, so they can be encoded more efficiently.
+            compressed_spans
+                .sort_unstable_by_key(|span| std::cmp::Reverse(compressed_span_frequencies[span]));
+        }
+        for (index, span) in compressed_spans.iter().enumerate() {
+            *compressed_span_frequencies.get_mut(span).unwrap() = index;
+        }
+    }
+    compressed_spans
+}
+
+fn compute_symbols(symbol_frequencies: &mut FxHashMap<Symbol, usize>) -> Box<[Symbol]> {
+    let mut symbols = symbol_frequencies.keys().cloned().collect::<Box<[_]>>();
+    // No need sort if there is already enough space for everyone to be encoded efficiently.
+    if symbol_frequencies.len() > n_bits_mask(6) as usize {
+        // We want more used spans to have lower indices, so they can be encoded more efficiently.
+        symbols.sort_unstable_by_key(|symbol| std::cmp::Reverse(symbol_frequencies[symbol]));
+    }
+    for (index, span) in symbols.iter().enumerate() {
+        *symbol_frequencies.get_mut(span).unwrap() = index;
+    }
+    symbols
+}
+
+fn compute_span_frequencies_and_symbols<Symbol: SymbolLike>(
+    tts: &[GenericTokenTree<Symbol>],
+) -> (FxHashMap<CompressedSpanPart, usize>, FxHashMap<intern::Symbol, usize>) {
     let mut span_frequencies = FxHashMap::default();
     let mut symbols = FxHashMap::default();
     for tt in tts {
         match tt {
-            TokenTree::Leaf(leaf) => {
+            GenericTokenTree::Leaf(leaf) => {
                 if let Some(symbol) = leaf.symbol() {
-                    *symbols.entry(symbol.clone()).or_insert(0) += 1;
+                    *symbols.entry(symbol.to_owned()).or_insert(0) += 1;
                 }
 
                 *span_frequencies.entry(CompressedSpanPart::from_span(leaf.span())).or_insert(0) +=
                     1;
             }
-            TokenTree::Subtree(subtree) => {
+            GenericTokenTree::Subtree(subtree) => {
                 *span_frequencies
                     .entry(CompressedSpanPart::from_span(&subtree.delimiter.open))
                     .or_insert(0) += 1;
@@ -811,8 +819,8 @@ unsafe fn decode_extended_span(
 unsafe fn decode_symbol<'a>(
     mut ptr: BufferReader<'a>,
     first_byte: u8,
-    symbols: &[Symbol],
-) -> (BufferReader<'a>, Symbol) {
+    symbols: &'a [Symbol],
+) -> (BufferReader<'a>, SymbolRef<'a>) {
     let mut symbol_idx = u32::from(first_byte) >> 1;
     let extends_to_next = symbol_idx & 0b1 == 0b1;
     symbol_idx >>= 1;
@@ -824,15 +832,15 @@ unsafe fn decode_symbol<'a>(
         symbol_idx |= u32::from(second_byte) << 6;
         symbol_idx |= rest_bytes << 13;
     }
-    (ptr, symbols[symbol_idx as usize].clone())
+    (ptr, symbols[symbol_idx as usize].as_ref())
 }
 
 /// The returned `u32` is the length of the children *in bytes*, if we read a subtree. Otherwise it's zero.
 unsafe fn decode<'a>(
     mut ptr: BufferReader<'a>,
     compressed: &[CompressedSpanPart],
-    symbols: &[Symbol],
-) -> (BufferReader<'a>, TokenTree, u32) {
+    symbols: &'a [Symbol],
+) -> (BufferReader<'a>, TokenTree<'a>, u32) {
     unsafe {
         let span_and_extra = ptr.read::<u32>();
         let span;
@@ -1047,7 +1055,7 @@ impl<'a> TokenTreesSlice<'a> {
         Self { current, end, span_parts: &[], symbols: &[] }
     }
 
-    pub(crate) fn advance(&mut self) -> Option<TokenTree> {
+    pub(crate) fn advance(&mut self) -> Option<TokenTree<'a>> {
         if self.current == self.end {
             return None;
         }
@@ -1060,7 +1068,7 @@ impl<'a> TokenTreesSlice<'a> {
 
     /// This is like `advance()`, but when encountering a subtree, it changes `self` to skip it and returns a
     /// slice into it (what `advance()` would have done to `self`).
-    pub(crate) fn advance_skip_subtree(&mut self) -> Option<(TokenTree, TokenTreesSlice<'a>)> {
+    pub(crate) fn advance_skip_subtree(&mut self) -> Option<(TokenTree<'a>, TokenTreesSlice<'a>)> {
         if self.current == self.end {
             return None;
         }
@@ -1073,7 +1081,7 @@ impl<'a> TokenTreesSlice<'a> {
         Some((token_tree, subtree_slice))
     }
 
-    pub(crate) fn iter(mut self) -> impl Iterator<Item = TokenTree> {
+    pub(crate) fn iter(mut self) -> impl Iterator<Item = TokenTree<'a>> {
         std::iter::from_fn(move || self.advance())
     }
 }
@@ -1088,19 +1096,27 @@ pub struct TopSubtree {
 }
 
 impl TopSubtree {
-    pub fn empty(span: DelimSpan) -> Self {
-        encode_all(
-            vec![TokenTree::Subtree(Subtree {
-                delimiter: Delimiter::invisible_delim_spanned(span),
-                len: 0,
-            })]
-            .into_iter(),
-            FxHashMap::default(),
-            FxHashMap::default(),
+    pub fn empty_with_kind(delimiter: Delimiter) -> Self {
+        let span_parts = Box::new([
+            CompressedSpanPart::from_span(&delimiter.open),
+            CompressedSpanPart::from_span(&delimiter.close),
+        ]);
+        let top_subtree = Subtree { delimiter, len: 0 };
+        encode_all::<Symbol>(
+            top_subtree,
+            Vec::new().into_iter(),
+            span_parts,
+            &FxHashMap::default(),
+            Box::new([]),
+            &FxHashMap::default(),
         )
     }
 
-    pub fn invisible_from_leaves<const N: usize>(delim_span: Span, leaves: [Leaf; N]) -> Self {
+    pub fn empty(span: DelimSpan) -> Self {
+        Self::empty_with_kind(Delimiter::invisible_delim_spanned(span))
+    }
+
+    pub fn invisible_from_leaves<const N: usize>(delim_span: Span, leaves: [Leaf<'_>; N]) -> Self {
         Self::from_serialized(
             std::iter::chain(
                 [TokenTree::Subtree(Subtree {
@@ -1113,15 +1129,41 @@ impl TopSubtree {
         )
     }
 
-    pub fn from_token_trees(delimiter: Delimiter, token_trees: TokenTreesView<'_>) -> Self {
-        let mut builder = TopSubtreeBuilder::new(delimiter);
-        builder.extend_with_tt(token_trees);
-        builder.build()
+    pub fn from_serialized<Symbol: SymbolLike>(tts: Vec<GenericTokenTree<Symbol>>) -> Self {
+        let mut tts = tts.into_iter();
+        let Some(GenericTokenTree::Subtree(top_subtree)) = tts.next() else {
+            panic!("invalid serialized `TokenTree`s, should have a subtree first");
+        };
+        Self::from_serialized_impl(top_subtree, tts)
     }
 
-    pub fn from_serialized(tts: Vec<TokenTree>) -> Self {
-        let (span_frequencies, symbols) = compute_span_frequencies_and_symbols(&tts[1..]); // Do not include the top subtree.
-        encode_all(tts.into_iter(), span_frequencies, symbols)
+    pub fn from_serialized_with_top_subtree<Symbol: SymbolLike>(
+        top_subtree: Subtree,
+        tts: Vec<GenericTokenTree<Symbol>>,
+    ) -> Self {
+        Self::from_serialized_impl(top_subtree, tts.into_iter())
+    }
+
+    fn from_serialized_impl<Symbol: SymbolLike>(
+        top_subtree: Subtree,
+        tts: std::vec::IntoIter<GenericTokenTree<Symbol>>,
+    ) -> Self {
+        // Do not include the top subtree.
+        let (mut compressed_span_frequencies, mut symbol_frequencies) =
+            compute_span_frequencies_and_symbols(tts.as_slice());
+
+        let span_parts =
+            compute_span_parts(&mut compressed_span_frequencies, &top_subtree.delimiter);
+        let symbols = compute_symbols(&mut symbol_frequencies);
+
+        encode_all(
+            top_subtree,
+            tts,
+            span_parts,
+            &compressed_span_frequencies,
+            symbols,
+            &symbol_frequencies,
+        )
     }
 
     pub fn from_subtree(subtree: SubtreeView<'_>) -> Self {
@@ -1164,7 +1206,7 @@ impl TopSubtree {
     }
 
     /// **Warning**: This is very expensive, this rebuilds the whole tree. Avoid using this if you can.
-    pub fn set_token(&mut self, idx: usize, leaf: Leaf) {
+    pub fn set_token(&mut self, idx: usize, leaf: Leaf<'_>) {
         let mut tts = TokenTreesSlice::new(self).iter().collect::<Vec<_>>();
         assert_matches!(tts[idx], TokenTree::Leaf(_), "cannot change a subtree to a leaf");
         tts[idx] = leaf.into();
@@ -1189,7 +1231,7 @@ impl TopSubtree {
 #[derive(Debug, Clone)]
 pub struct TopSubtreeBuilder {
     unclosed_subtree_indices: Vec<usize>,
-    token_trees: Vec<TokenTree>,
+    token_trees: Vec<OwnedTokenTree>,
     span_parts_frequencies: FxHashMap<CompressedSpanPart, usize>,
     last_closed_subtree: Option<usize>,
     symbol_frequencies: FxHashMap<Symbol, usize>,
@@ -1235,7 +1277,9 @@ impl TopSubtreeBuilder {
             symbol_frequencies: FxHashMap::default(),
         };
         // Do not insert the top delimiters, they have their own place because we sometimes need to change them.
-        result.token_trees.push(TokenTree::Subtree(Subtree { delimiter: top_delimiter, len: 0 }));
+        result
+            .token_trees
+            .push(OwnedTokenTree::Subtree(Subtree { delimiter: top_delimiter, len: 0 }));
         result
     }
 
@@ -1243,13 +1287,13 @@ impl TopSubtreeBuilder {
     fn push_subtree(&mut self, subtree: Subtree) {
         self.insert_span(&subtree.delimiter.open);
         self.insert_span(&subtree.delimiter.close);
-        self.token_trees.push(subtree.into());
+        self.token_trees.push(OwnedTokenTree::Subtree(subtree));
     }
 
     pub fn open(&mut self, delimiter_kind: DelimiterKind, open_span: Span) {
         self.insert_span(&open_span);
         let subtree_idx = self.token_trees.len();
-        self.token_trees.push(TokenTree::Subtree(Subtree {
+        self.token_trees.push(OwnedTokenTree::Subtree(Subtree {
             delimiter: Delimiter { open: open_span, close: open_span, kind: delimiter_kind },
             len: 0, // Will be overwritten on close.
         }));
@@ -1264,8 +1308,10 @@ impl TopSubtreeBuilder {
             .pop()
             .expect("attempt to close a `tt::Subtree` when none is open");
         let token_trees_len = self.token_trees.len();
-        let TokenTree::Subtree(Subtree { delimiter: Delimiter { open: _, close, kind: _ }, len }) =
-            &mut self.token_trees[last_unclosed_index]
+        let OwnedTokenTree::Subtree(Subtree {
+            delimiter: Delimiter { open: _, close, kind: _ },
+            len,
+        }) = &mut self.token_trees[last_unclosed_index]
         else {
             unreachable!("unclosed token tree is always a subtree");
         };
@@ -1277,7 +1323,7 @@ impl TopSubtreeBuilder {
     /// You cannot call this consecutively, it will only work once after close.
     pub fn remove_last_subtree_if_invisible(&mut self) {
         let Some(last_subtree_idx) = self.last_closed_subtree else { return };
-        if let TokenTree::Subtree(Subtree {
+        if let OwnedTokenTree::Subtree(Subtree {
             delimiter: Delimiter { kind: DelimiterKind::Invisible, .. },
             ..
         }) = self.token_trees[last_subtree_idx]
@@ -1287,22 +1333,22 @@ impl TopSubtreeBuilder {
         self.last_closed_subtree = None;
     }
 
-    pub fn push(&mut self, leaf: Leaf) {
+    pub fn push(&mut self, leaf: Leaf<'_>) {
         self.insert_span(leaf.span());
         if let Some(symbol) = leaf.symbol() {
-            self.insert_symbol(symbol.clone());
+            self.insert_symbol(symbol.to_owned());
         }
-        self.token_trees.push(leaf.into());
+        self.token_trees.push(OwnedTokenTree::Leaf(leaf.to_owned()));
     }
 
-    fn push_token_tree(&mut self, tt: TokenTree) {
+    fn push_token_tree(&mut self, tt: TokenTree<'_>) {
         match tt {
             TokenTree::Leaf(leaf) => self.push(leaf),
             TokenTree::Subtree(subtree) => self.push_subtree(subtree),
         }
     }
 
-    pub fn extend(&mut self, leaves: impl IntoIterator<Item = Leaf>) {
+    pub fn extend<'a>(&mut self, leaves: impl IntoIterator<Item = Leaf<'a>>) {
         leaves.into_iter().for_each(|leaf| self.push(leaf));
     }
 
@@ -1315,7 +1361,7 @@ impl TopSubtreeBuilder {
     pub fn extend_with_tt_alone(&mut self, tt: TokenTreesView<'_>) {
         self.extend_with_tt(tt);
         if !tt.is_empty()
-            && let Some(TokenTree::Leaf(Leaf::Punct(Punct { spacing, .. }))) =
+            && let Some(OwnedTokenTree::Leaf(OwnedLeaf::Punct(Punct { spacing, .. }))) =
                 self.token_trees.last_mut()
         {
             *spacing = Spacing::Alone;
@@ -1324,7 +1370,7 @@ impl TopSubtreeBuilder {
 
     pub fn expected_delimiters(&self) -> impl Iterator<Item = DelimiterKind> {
         self.unclosed_subtree_indices.iter().rev().map(|&subtree_idx| {
-            let TokenTree::Subtree(Subtree { delimiter, .. }) = self.token_trees[subtree_idx]
+            let OwnedTokenTree::Subtree(Subtree { delimiter, .. }) = self.token_trees[subtree_idx]
             else {
                 unreachable!("unclosed token tree is always a subtree")
             };
@@ -1339,36 +1385,47 @@ impl TopSubtreeBuilder {
             "attempt to build an unbalanced `TopSubtreeBuilder`"
         );
         let tt_len = self.token_trees.len();
-        if let Some(&TokenTree::Subtree(Subtree { len, delimiter })) = self.token_trees.get(1)
-            && (len as usize) == (tt_len - 2)
+        if let Some(&OwnedTokenTree::Subtree(top_subtree)) = self.token_trees.get(1)
+            && (top_subtree.len as usize) == (tt_len - 2)
         {
             // The top subtree's delimiters should not be included.
-            Self::remove_span(&mut self.span_parts_frequencies, &delimiter.open);
-            Self::remove_span(&mut self.span_parts_frequencies, &delimiter.close);
+            Self::remove_span(&mut self.span_parts_frequencies, &top_subtree.delimiter.open);
+            Self::remove_span(&mut self.span_parts_frequencies, &top_subtree.delimiter.close);
 
             let mut token_trees = self.token_trees.into_iter();
             token_trees.next(); // Remove the first subtree.
-            encode_all(token_trees, self.span_parts_frequencies, self.symbol_frequencies)
+            token_trees.next();
+
+            let (mut span_parts_map, mut symbols_map) =
+                (self.span_parts_frequencies, self.symbol_frequencies);
+            let span_parts = compute_span_parts(&mut span_parts_map, &top_subtree.delimiter);
+            let symbols = compute_symbols(&mut symbols_map);
+
+            encode_all(top_subtree, token_trees, span_parts, &span_parts_map, symbols, &symbols_map)
         } else {
             self.build()
         }
     }
 
-    pub fn build(mut self) -> TopSubtree {
+    pub fn build(self) -> TopSubtree {
         assert!(
             self.unclosed_subtree_indices.is_empty(),
             "attempt to build an unbalanced `TopSubtreeBuilder`"
         );
+
         let tts_len = self.token_trees.len();
-        let TokenTree::Subtree(top_subtree) = &mut self.token_trees[0] else {
+        let mut token_trees = self.token_trees.into_iter();
+        let Some(OwnedTokenTree::Subtree(mut top_subtree)) = token_trees.next() else {
             panic!("first token tree must be a subtree");
         };
         top_subtree.len = (tts_len - 1).try_into().unwrap();
-        encode_all(
-            self.token_trees.into_iter(),
-            self.span_parts_frequencies,
-            self.symbol_frequencies,
-        )
+
+        let (mut span_parts_map, mut symbols_map) =
+            (self.span_parts_frequencies, self.symbol_frequencies);
+        let span_parts = compute_span_parts(&mut span_parts_map, &top_subtree.delimiter);
+        let symbols = compute_symbols(&mut symbols_map);
+
+        encode_all(top_subtree, token_trees, span_parts, &span_parts_map, symbols, &symbols_map)
     }
 
     pub fn restore_point(&mut self) -> SubtreeBuilderRestorePoint {
@@ -1388,14 +1445,14 @@ impl TopSubtreeBuilder {
 
         for tt in &self.token_trees[restore_point.token_trees_len..] {
             match tt {
-                TokenTree::Leaf(leaf) => {
+                OwnedTokenTree::Leaf(leaf) => {
                     Self::remove_span(&mut self.span_parts_frequencies, leaf.span());
 
                     if let Some(symbol) = leaf.symbol() {
-                        Self::remove_symbol(&mut self.symbol_frequencies, symbol.clone());
+                        Self::remove_symbol(&mut self.symbol_frequencies, symbol.to_owned());
                     }
                 }
-                TokenTree::Subtree(subtree) => {
+                OwnedTokenTree::Subtree(subtree) => {
                     Self::remove_span(&mut self.span_parts_frequencies, &subtree.delimiter.open);
                     Self::remove_span(&mut self.span_parts_frequencies, &subtree.delimiter.close);
                 }

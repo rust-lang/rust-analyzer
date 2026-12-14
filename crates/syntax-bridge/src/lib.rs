@@ -7,7 +7,7 @@ extern crate rustc_driver as _;
 
 use std::{collections::VecDeque, fmt, hash::Hash};
 
-use intern::Symbol;
+use intern::{Symbol, sym_ref};
 use rustc_hash::{FxHashMap, FxHashSet};
 use span::{Edition, Span, SpanAnchor, SpanMap, SyntaxContext};
 use stdx::{format_to, never};
@@ -116,7 +116,7 @@ where
 pub fn syntax_node_to_token_tree_modified<SpanMap, OnEvent>(
     node: &SyntaxNode,
     map: SpanMap,
-    append: FxHashMap<SyntaxElement, Vec<tt::Leaf>>,
+    append: FxHashMap<SyntaxElement, Vec<tt::Leaf<'static>>>,
     remove: FxHashSet<SyntaxElement>,
     call_site: Span,
     mode: DocCommentDesugarMode,
@@ -124,7 +124,8 @@ pub fn syntax_node_to_token_tree_modified<SpanMap, OnEvent>(
 ) -> tt::TopSubtree
 where
     SpanMap: SpanMapper,
-    OnEvent: FnMut(&mut PreorderWithTokens, &WalkEvent<SyntaxElement>) -> (bool, Vec<tt::Leaf>),
+    OnEvent:
+        FnMut(&mut PreorderWithTokens, &WalkEvent<SyntaxElement>) -> (bool, Vec<tt::Leaf<'static>>),
 {
     let mut c = Converter::new(node, map, append, remove, call_site, mode, on_enter);
     convert_tokens(&mut c)
@@ -214,6 +215,8 @@ where
         tt::TopSubtreeBuilder::new(tt::Delimiter::invisible_spanned(conv.call_site()));
 
     while let Some((token, abs_range)) = conv.bump() {
+        let mut leaf_symbol = None;
+
         let tt = match token.as_leaf() {
             // These delimiters are not actually valid punctuation, but we produce them in syntax fixup.
             // So we need to handle them specially here.
@@ -247,7 +250,7 @@ where
                 builder.open(delim, span);
                 continue;
             }
-            Some(leaf) => leaf.clone(),
+            Some(leaf) => *leaf,
             None => match token.kind(conv) {
                 // Desugar doc comments into doc attributes
                 kind @ (INNER_DOC_COMMENT | OUTER_DOC_COMMENT) => {
@@ -303,22 +306,38 @@ where
                         () => {
                             tt::Ident {
                                 span: conv.span_for(abs_range),
-                                sym: Symbol::intern(&token.to_text(conv)),
+                                sym: leaf_symbol
+                                    .insert(Symbol::intern(&token.to_text(conv)))
+                                    .as_ref(),
                                 kind: tt::IdentKind::Normal,
                             }
                             .into()
                         };
                     }
-                    let leaf: tt::Leaf = match kind {
+                    let leaf: tt::Leaf<'_> = match kind {
                         k if k.is_any_identifier() => {
                             let text = token.to_text(conv);
-                            tt::Ident::new(&text, conv.span_for(abs_range)).into()
+                            let (kind, text) = tt::IdentKind::split_from_symbol(&text);
+                            tt::Ident {
+                                sym: leaf_symbol.insert(Symbol::intern(text)).as_ref(),
+                                kind,
+                                span: conv.span_for(abs_range),
+                            }
+                            .into()
                         }
                         UNDERSCORE => make_ident!(),
                         k if k.is_literal() => {
                             let text = token.to_text(conv);
                             let span = conv.span_for(abs_range);
-                            tt::literal_from_str_or_err(&text, span).into()
+                            let tt::leaf_types::Literal { text_and_suffix, span, kind, suffix_len } =
+                                tt::literal_from_str_or_err(&text, span);
+                            tt::Literal {
+                                text_and_suffix: leaf_symbol.insert(text_and_suffix).as_ref(),
+                                span,
+                                kind,
+                                suffix_len,
+                            }
+                            .into()
                         }
                         LIFETIME_IDENT => {
                             let apostrophe = tt::Leaf::from(tt::Punct {
@@ -330,7 +349,9 @@ where
                             builder.push(apostrophe);
 
                             let ident = tt::Leaf::from(tt::Ident {
-                                sym: Symbol::intern(&token.to_text(conv)[1..]),
+                                sym: leaf_symbol
+                                    .insert(Symbol::intern(&token.to_text(conv)[1..]))
+                                    .as_ref(),
                                 span: conv.span_for(TextRange::new(
                                     abs_range.start() + TextSize::of('\''),
                                     abs_range.end(),
@@ -424,26 +445,10 @@ fn convert_doc_comment(
     mode: DocCommentDesugarMode,
     builder: &mut tt::TopSubtreeBuilder,
 ) {
-    let mk_ident = |s: &str| {
-        tt::Leaf::from(tt::Ident { sym: Symbol::intern(s), span, kind: tt::IdentKind::Normal })
-    };
+    let mk_ident = |sym| tt::Leaf::from(tt::Ident { sym, span, kind: tt::IdentKind::Normal });
 
     let mk_punct =
         |c: char| tt::Leaf::from(tt::Punct { char: c, spacing: tt::Spacing::Alone, span });
-
-    let mk_doc_literal = |token: &SyntaxToken| {
-        let text = token.text();
-        let from_end = if text.starts_with("/*") && text.ends_with("*/") { 2 } else { 0 };
-        let text = &text[3..text.len() - from_end];
-
-        let (text, kind) = desugar_doc_comment_text(text, mode);
-        let lit = tt::Literal { text_and_suffix: text, span, kind, suffix_len: 0 };
-
-        tt::Leaf::from(lit)
-    };
-
-    // Make `doc="\" Comments\""
-    let meta_tkns = [mk_ident("doc"), mk_punct('='), mk_doc_literal(token)];
 
     // Make `#![]`
     builder.push(mk_punct('#'));
@@ -451,7 +456,17 @@ fn convert_doc_comment(
         builder.push(mk_punct('!'));
     }
     builder.open(tt::DelimiterKind::Bracket, span);
-    builder.extend(meta_tkns);
+    builder.push(mk_ident(sym_ref::doc));
+    builder.push(mk_punct('='));
+
+    let text = token.text();
+    let from_end = if text.starts_with("/*") && text.ends_with("*/") { 2 } else { 0 };
+    let text = &text[3..text.len() - from_end];
+
+    let (text, kind) = desugar_doc_comment_text(text, mode);
+    let lit = tt::Literal { text_and_suffix: text.as_ref(), span, kind, suffix_len: 0 };
+    builder.push(tt::Leaf::Literal(lit));
+
     builder.close(span);
 }
 
@@ -478,7 +493,7 @@ trait SrcToken<Ctx> {
 
     fn to_text(&self, ctx: &Ctx) -> SmolStr;
 
-    fn as_leaf(&self) -> Option<&tt::Leaf> {
+    fn as_leaf(&self) -> Option<&tt::Leaf<'static>> {
         None
     }
 }
@@ -617,13 +632,13 @@ impl TokenConverter for StaticRawConverter<'_> {
 
 struct Converter<SpanMap, OnEvent> {
     current: Option<SyntaxToken>,
-    current_leaves: VecDeque<tt::Leaf>,
+    current_leaves: VecDeque<tt::Leaf<'static>>,
     preorder: PreorderWithTokens,
     range: TextRange,
     punct_offset: Option<(SyntaxToken, TextSize)>,
     /// Used to make the emitted text ranges in the spans relative to the span anchor.
     map: SpanMap,
-    append: FxHashMap<SyntaxElement, Vec<tt::Leaf>>,
+    append: FxHashMap<SyntaxElement, Vec<tt::Leaf<'static>>>,
     remove: FxHashSet<SyntaxElement>,
     call_site: Span,
     mode: DocCommentDesugarMode,
@@ -632,12 +647,13 @@ struct Converter<SpanMap, OnEvent> {
 
 impl<SpanMap, OnEvent> Converter<SpanMap, OnEvent>
 where
-    OnEvent: FnMut(&mut PreorderWithTokens, &WalkEvent<SyntaxElement>) -> (bool, Vec<tt::Leaf>),
+    OnEvent:
+        FnMut(&mut PreorderWithTokens, &WalkEvent<SyntaxElement>) -> (bool, Vec<tt::Leaf<'static>>),
 {
     fn new(
         node: &SyntaxNode,
         map: SpanMap,
-        append: FxHashMap<SyntaxElement, Vec<tt::Leaf>>,
+        append: FxHashMap<SyntaxElement, Vec<tt::Leaf<'static>>>,
         remove: FxHashSet<SyntaxElement>,
         call_site: Span,
         mode: DocCommentDesugarMode,
@@ -702,7 +718,7 @@ where
 enum SynToken {
     Ordinary(SyntaxToken),
     Punct { token: SyntaxToken, offset: usize },
-    Leaf(tt::Leaf),
+    Leaf(tt::Leaf<'static>),
 }
 
 impl SynToken {
@@ -743,7 +759,7 @@ impl<SpanMap, OnEvent> SrcToken<Converter<SpanMap, OnEvent>> for SynToken {
             }
         }
     }
-    fn as_leaf(&self) -> Option<&tt::Leaf> {
+    fn as_leaf(&self) -> Option<&tt::Leaf<'static>> {
         match self {
             SynToken::Ordinary(_) | SynToken::Punct { .. } => None,
             SynToken::Leaf(it) => Some(it),
@@ -754,7 +770,8 @@ impl<SpanMap, OnEvent> SrcToken<Converter<SpanMap, OnEvent>> for SynToken {
 impl<SpanMap, OnEvent> TokenConverter for Converter<SpanMap, OnEvent>
 where
     SpanMap: SpanMapper,
-    OnEvent: FnMut(&mut PreorderWithTokens, &WalkEvent<SyntaxElement>) -> (bool, Vec<tt::Leaf>),
+    OnEvent:
+        FnMut(&mut PreorderWithTokens, &WalkEvent<SyntaxElement>) -> (bool, Vec<tt::Leaf<'static>>),
 {
     type Token = SynToken;
     fn convert_doc_comment(

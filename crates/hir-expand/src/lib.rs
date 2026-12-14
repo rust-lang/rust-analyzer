@@ -579,10 +579,11 @@ impl MacroCallId {
 
                 let dummy_tt = |kind| {
                     (
-                        tt::TopSubtree::from_token_trees(
-                            tt::Delimiter { open: span, close: span, kind },
-                            tt::TokenTreesView::empty(),
-                        ),
+                        tt::TopSubtree::empty_with_kind(tt::Delimiter {
+                            open: span,
+                            close: span,
+                            kind,
+                        }),
                         SyntaxFixupUndoInfo::default(),
                         span,
                     )

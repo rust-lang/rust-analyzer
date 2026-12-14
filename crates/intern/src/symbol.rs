@@ -2,8 +2,10 @@
 //! supporting compile time declaration of symbols that will never be freed.
 
 use std::{
+    borrow::Borrow,
     fmt,
     hash::{BuildHasher, BuildHasherDefault, Hash},
+    marker::PhantomData,
     mem::{self, ManuallyDrop},
     ptr::NonNull,
     sync::OnceLock,
@@ -14,7 +16,7 @@ use hashbrown::raw::RawTable;
 use rustc_hash::FxHasher;
 use triomphe::Arc;
 
-pub mod symbols;
+pub(crate) mod symbols;
 
 // some asserts for layout compatibility
 const _: () = assert!(size_of::<Box<str>>() == size_of::<&str>());
@@ -109,14 +111,18 @@ impl TaggedArcPtr {
         }
     }
 
+    /// # Safety
+    ///
+    /// Use the returned `&str` no longer than the symbol is alive.
     #[inline]
-    pub(crate) fn as_str(&self) -> &str {
+    pub(crate) unsafe fn as_str<'a>(self) -> &'a str {
         // SAFETY: We always point to a pointer to a str no matter what variant is active
         unsafe { *self.pointer().as_ptr().cast::<&str>() }
     }
 }
 
 #[derive(PartialEq, Eq, Hash)]
+#[repr(transparent)]
 pub struct Symbol {
     repr: TaggedArcPtr,
 }
@@ -166,12 +172,26 @@ impl Symbol {
     }
 
     pub fn empty() -> Self {
-        symbols::__empty
+        crate::sym::__empty
+    }
+
+    /// This converts a `SymbolRef<'static>` to a `Symbol` without cost, since it can only correspond to a pre-interned symbol (we do not expose
+    /// a `const` constructor).
+    #[inline(always)]
+    pub const fn from_static_ref(symbol: SymbolRef<'static>) -> Symbol {
+        // debug_assert!(!symbol.repr.is_arc()); // FIXME: `ptr::addr()` is not const.
+        Symbol { repr: symbol.repr }
+    }
+
+    #[inline(always)]
+    pub const fn as_ref(&self) -> SymbolRef<'_> {
+        SymbolRef { repr: self.repr, _marker: PhantomData }
     }
 
     #[inline]
     pub fn as_str(&self) -> &str {
-        self.repr.as_str()
+        // SAFETY: We tie the lifetime to `self`.
+        unsafe { self.repr.as_str() }
     }
 
     #[inline]
@@ -266,6 +286,119 @@ fn increase_arc_refcount(repr: TaggedArcPtr) -> TaggedArcPtr {
 impl fmt::Display for Symbol {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.as_str().fmt(f)
+    }
+}
+
+#[derive(Clone, Copy, Hash)]
+#[repr(transparent)]
+pub struct SymbolRef<'a> {
+    repr: TaggedArcPtr,
+    _marker: PhantomData<&'a Symbol>,
+}
+
+impl<'a> SymbolRef<'a> {
+    const fn static_symbol(s: &'static &'static str) -> SymbolRef<'static> {
+        SymbolRef { repr: TaggedArcPtr::non_arc(s), _marker: PhantomData }
+    }
+
+    #[inline]
+    pub fn as_str(self) -> &'a str {
+        // SAFETY: We tie the lifetime to `'a`, which is tied to the owner `Symbol`.
+        unsafe { self.repr.as_str() }
+    }
+
+    #[inline]
+    pub fn to_owned(&self) -> Symbol {
+        Symbol { repr: increase_arc_refcount(self.repr) }
+    }
+}
+
+impl fmt::Debug for SymbolRef<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.as_str().fmt(f)
+    }
+}
+
+impl fmt::Display for SymbolRef<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.as_str().fmt(f)
+    }
+}
+
+impl<'a> Borrow<SymbolRef<'a>> for Symbol {
+    #[inline]
+    fn borrow(&self) -> &SymbolRef<'a> {
+        // SAFETY: `Symbol` and `SymbolRef` are both `#[repr(transparent)]` around `TaggedArcPtr`.
+        // With `Equivalent` we won't even need unsafe.
+        unsafe { &*std::ptr::from_ref(self).cast::<SymbolRef<'a>>() }
+    }
+}
+
+impl Borrow<Symbol> for SymbolRef<'_> {
+    #[inline]
+    fn borrow(&self) -> &Symbol {
+        // SAFETY: `Symbol` and `SymbolRef` are both `#[repr(transparent)]` around `TaggedArcPtr`.
+        // With `Equivalent` we won't even need unsafe.
+        unsafe { &*std::ptr::from_ref(self).cast::<Symbol>() }
+    }
+}
+
+impl PartialEq<SymbolRef<'_>> for SymbolRef<'_> {
+    #[inline]
+    fn eq(&self, other: &SymbolRef<'_>) -> bool {
+        self.repr == other.repr
+    }
+}
+
+impl Eq for SymbolRef<'_> {}
+
+impl PartialEq<Symbol> for SymbolRef<'_> {
+    #[inline]
+    fn eq(&self, other: &Symbol) -> bool {
+        self.repr == other.repr
+    }
+}
+
+impl PartialEq<SymbolRef<'_>> for Symbol {
+    #[inline]
+    fn eq(&self, other: &SymbolRef<'_>) -> bool {
+        self.repr == other.repr
+    }
+}
+
+pub trait SymbolLike: fmt::Debug + fmt::Display {
+    fn as_ref(&self) -> SymbolRef<'_>;
+    fn into_owned(self) -> Symbol;
+
+    #[inline]
+    fn as_str(&self) -> &str {
+        self.as_ref().as_str()
+    }
+    #[inline]
+    fn to_owned(&self) -> Symbol {
+        self.as_ref().to_owned()
+    }
+}
+
+impl SymbolLike for Symbol {
+    #[inline(always)]
+    fn as_ref(&self) -> SymbolRef<'_> {
+        self.as_ref()
+    }
+    #[inline(always)]
+    fn into_owned(self) -> Symbol {
+        self
+    }
+}
+
+impl SymbolLike for SymbolRef<'_> {
+    #[inline(always)]
+    fn as_ref(&self) -> SymbolRef<'_> {
+        *self
+    }
+    #[inline]
+    fn into_owned(self) -> Symbol {
+        self.to_owned()
     }
 }
 

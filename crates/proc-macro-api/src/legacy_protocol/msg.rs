@@ -192,12 +192,12 @@ impl Message for Response {
 mod tests {
     use intern::Symbol;
     use span::{ROOT_ERASED_FILE_AST_ID, Span, SpanAnchor, SyntaxContext, TextRange, TextSize};
-    use tt::{
-        Delimiter, DelimiterKind, Ident, Leaf, Literal, Punct, Spacing, TopSubtree,
-        TopSubtreeBuilder,
-    };
+    use tt::{Delimiter, DelimiterKind, Spacing, TopSubtree, TopSubtreeBuilder};
 
-    use crate::version;
+    use crate::{
+        token_stream::{Ident, Leaf, Literal, Punct},
+        version,
+    };
 
     use super::*;
 
@@ -231,6 +231,7 @@ mod tests {
                 },
                 kind: tt::IdentKind::Normal,
             }
+            .as_ref()
             .into(),
         );
         builder.push(
@@ -243,26 +244,33 @@ mod tests {
                 },
                 kind: tt::IdentKind::Raw,
             }
+            .as_ref()
             .into(),
         );
-        builder.push(Leaf::Literal(Literal::new_no_suffix(
-            "Foo",
-            Span {
-                range: TextRange::at(TextSize::new(10), TextSize::of("\"Foo\"")),
-                anchor,
-                ctx: make_ctx(),
-            },
-            tt::LitKind::Str,
-        )));
-        builder.push(Leaf::Punct(Punct {
-            char: '@',
-            span: Span {
-                range: TextRange::at(TextSize::new(13), TextSize::of('@')),
-                anchor,
-                ctx: make_ctx(),
-            },
-            spacing: Spacing::Joint,
-        }));
+        builder.push(
+            Leaf::Literal(Literal::new_no_suffix(
+                "Foo",
+                Span {
+                    range: TextRange::at(TextSize::new(10), TextSize::of("\"Foo\"")),
+                    anchor,
+                    ctx: make_ctx(),
+                },
+                tt::LitKind::Str,
+            ))
+            .as_ref(),
+        );
+        builder.push(
+            Leaf::Punct(Punct {
+                char: '@',
+                span: Span {
+                    range: TextRange::at(TextSize::new(13), TextSize::of('@')),
+                    anchor,
+                    ctx: make_ctx(),
+                },
+                spacing: Spacing::Joint,
+            })
+            .as_ref(),
+        );
         builder.open(
             DelimiterKind::Brace,
             Span {
@@ -279,16 +287,19 @@ mod tests {
                 ctx: make_ctx(),
             },
         );
-        builder.push(Leaf::Literal(Literal::new(
-            "0",
-            Span {
-                range: TextRange::at(TextSize::new(16), TextSize::of("0u32")),
-                anchor,
-                ctx: make_ctx(),
-            },
-            tt::LitKind::Integer,
-            "u32",
-        )));
+        builder.push(
+            Leaf::Literal(Literal::new(
+                "0",
+                Span {
+                    range: TextRange::at(TextSize::new(16), TextSize::of("0u32")),
+                    anchor,
+                    ctx: make_ctx(),
+                },
+                tt::LitKind::Integer,
+                "u32",
+            ))
+            .as_ref(),
+        );
         builder.close(Span {
             range: TextRange::at(TextSize::new(20), TextSize::of(']')),
             anchor,

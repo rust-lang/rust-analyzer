@@ -1,15 +1,18 @@
 //! Conversion from/to the flat tree for the proc macro server.
 
+use intern::Symbol;
+
 use crate::{
     flat::{FlatTree, ReaderTrait, SpanTransformer, SubtreeOrLeafRef, WriterTrait},
-    token_stream::{Group, SpanLike, TokenStream, TokenTree},
+    token_stream::{Group, Leaf, SpanLike, TokenStream, TokenTree},
 };
 
 struct Writer;
 
 impl<'a, Span: Copy + 'a> WriterTrait<'a, Span> for Writer {
+    type Symbol = Symbol;
     type Subtree = &'a Group<Span>;
-    type Leaf = &'a tt::Leaf<Span>;
+    type Leaf = &'a Leaf<Span>;
 
     type SubtreeIter = Option<std::slice::Iter<'a, TokenTree<Span>>>;
 
@@ -30,7 +33,7 @@ struct Reader;
 impl<Span: SpanLike> ReaderTrait<Span> for Reader {
     type TokenTree = TokenTree<Span>;
 
-    fn leaf(leaf: tt::Leaf<Span>) -> Self::TokenTree {
+    fn leaf(leaf: Leaf<Span>) -> Self::TokenTree {
         TokenTree::Leaf(leaf)
     }
 

@@ -3,7 +3,7 @@
 use std::fmt;
 
 use arrayvec::ArrayString;
-use intern::Symbol;
+use intern::{Symbol, SymbolLike};
 
 #[cfg(feature = "in-ra")]
 type DefaultSpan = span::Span;
@@ -52,11 +52,11 @@ pub enum LitKind {
     Err(()),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub enum Leaf<Span = DefaultSpan> {
-    Literal(Literal<Span>),
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Leaf<Symbol, Span = DefaultSpan> {
+    Literal(Literal<Symbol, Span>),
     Punct(Punct<Span>),
-    Ident(Ident<Span>),
+    Ident(Ident<Symbol, Span>),
 }
 
 #[derive(Debug, Copy, Clone, PartialEq)]
@@ -102,8 +102,8 @@ impl DelimiterKind {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Literal<Span = DefaultSpan> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Literal<Symbol, Span = DefaultSpan> {
     /// Escaped, text then suffix concatenated.
     pub text_and_suffix: Symbol,
     pub span: Span,
@@ -111,20 +111,11 @@ pub struct Literal<Span = DefaultSpan> {
     pub suffix_len: u8,
 }
 
-impl<Span> Literal<Span> {
+impl<Symbol: SymbolLike, Span> Literal<Symbol, Span> {
     #[inline]
     pub fn text_and_suffix(&self) -> (&str, &str) {
         let text_and_suffix = self.text_and_suffix.as_str();
         text_and_suffix.split_at(text_and_suffix.len() - usize::from(self.suffix_len))
-    }
-
-    pub fn text_and_suffix_symbols(&self) -> (Symbol, Option<Symbol>) {
-        if self.suffix_len == 0 {
-            (self.text_and_suffix.clone(), None)
-        } else {
-            let (text, suffix) = self.text_and_suffix();
-            (Symbol::intern(text), Some(Symbol::intern(suffix)))
-        }
     }
 
     #[inline]
@@ -135,6 +126,17 @@ impl<Span> Literal<Span> {
     #[inline]
     pub fn suffix(&self) -> &str {
         self.text_and_suffix().1
+    }
+}
+
+impl<Span> Literal<Symbol, Span> {
+    pub fn text_and_suffix_symbols(&self) -> (Symbol, Option<Symbol>) {
+        if self.suffix_len == 0 {
+            (self.text_and_suffix.clone(), None)
+        } else {
+            let (text, suffix) = self.text_and_suffix();
+            (Symbol::intern(text), Some(Symbol::intern(suffix)))
+        }
     }
 
     pub fn new(text: &str, span: Span, kind: LitKind, suffix: &str) -> Self {
@@ -232,14 +234,14 @@ pub enum Spacing {
 }
 
 /// Identifier or keyword.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub struct Ident<Span = DefaultSpan> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Ident<Symbol, Span = DefaultSpan> {
     pub sym: Symbol,
     pub span: Span,
     pub kind: IdentKind,
 }
 
-impl<Span> fmt::Display for Leaf<Span> {
+impl<Symbol: SymbolLike, Span> fmt::Display for Leaf<Symbol, Span> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Leaf::Ident(it) => fmt::Display::fmt(it, f),
@@ -249,14 +251,14 @@ impl<Span> fmt::Display for Leaf<Span> {
     }
 }
 
-impl<Span> fmt::Display for Ident<Span> {
+impl<Symbol: SymbolLike, Span> fmt::Display for Ident<Symbol, Span> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(&self.kind.as_str(), f)?;
         fmt::Display::fmt(&self.sym, f)
     }
 }
 
-impl<Span> fmt::Display for Literal<Span> {
+impl<Symbol: SymbolLike, Span> fmt::Display for Literal<Symbol, Span> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let (text, suffix) = self.text_and_suffix();
         match self.kind {
@@ -290,7 +292,7 @@ impl<Span> fmt::Display for Punct<Span> {
     }
 }
 
-impl<Span: fmt::Debug> Leaf<Span> {
+impl<Symbol: SymbolLike, Span: fmt::Debug> Leaf<Symbol, Span> {
     pub fn print_debug(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Leaf::Literal(lit) => {
@@ -315,12 +317,33 @@ impl<Span: fmt::Debug> Leaf<Span> {
     }
 }
 
+impl<Symbol, Span> From<Literal<Symbol, Span>> for Leaf<Symbol, Span> {
+    #[inline]
+    fn from(value: Literal<Symbol, Span>) -> Self {
+        Leaf::Literal(value)
+    }
+}
+
+impl<Symbol, Span> From<Punct<Span>> for Leaf<Symbol, Span> {
+    #[inline]
+    fn from(value: Punct<Span>) -> Self {
+        Leaf::Punct(value)
+    }
+}
+
+impl<Symbol, Span> From<Ident<Symbol, Span>> for Leaf<Symbol, Span> {
+    #[inline]
+    fn from(value: Ident<Symbol, Span>) -> Self {
+        Leaf::Ident(value)
+    }
+}
+
 pub fn literal_from_lexer<Span>(
     text: &str,
     span: Span,
     kind: rustc_lexer::LiteralKind,
     suffix_start: u32,
-) -> Literal<Span> {
+) -> Literal<Symbol, Span> {
     use rustc_lexer::LiteralKind;
 
     let (kind, start_offset, end_offset) = match kind {
@@ -362,7 +385,7 @@ pub fn literal_from_lexer<Span>(
     Literal::new(lit, span, kind, suffix)
 }
 
-pub fn literal_from_str<Span: Copy>(text: &str, span: Span) -> Result<Literal<Span>, ()> {
+pub fn literal_from_str<Span: Copy>(text: &str, span: Span) -> Result<Literal<Symbol, Span>, ()> {
     use rustc_lexer::{LiteralKind, Token, TokenKind};
 
     let mut tokens = rustc_lexer::tokenize(text, rustc_lexer::FrontmatterAllowed::No);
@@ -390,7 +413,7 @@ pub fn literal_from_str<Span: Copy>(text: &str, span: Span) -> Result<Literal<Sp
     Ok(literal_from_lexer(text, span, kind, suffix_start))
 }
 
-pub fn literal_from_str_or_err<Span: Copy>(text: &str, span: Span) -> Literal<Span> {
+pub fn literal_from_str_or_err<Span: Copy>(text: &str, span: Span) -> Literal<Symbol, Span> {
     literal_from_str(text, span)
         .unwrap_or_else(|_| Literal::new_no_suffix(text, span, LitKind::Err(())))
 }
