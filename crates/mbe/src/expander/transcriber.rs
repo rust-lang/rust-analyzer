@@ -1,7 +1,7 @@
 //! Transcriber takes a template, like `fn $ident() {}`, a set of bindings like
 //! `$ident => foo`, interpolates variables in the template, to get `fn foo() {}`
 
-use intern::{Symbol, sym};
+use intern::{Symbol, SymbolRef, sym, sym_ref};
 use span::{Edition, Span};
 use stdx::itertools::Itertools;
 use tt::{Delimiter, TopSubtreeBuilder, iter::TtElement};
@@ -14,8 +14,8 @@ use crate::{
 };
 
 impl<'t> Bindings<'t> {
-    fn get(&self, name: &Symbol, span: Span) -> Result<&Binding<'t>, ExpandError> {
-        match self.inner.get(name) {
+    fn get(&self, name: SymbolRef<'t>, span: Span) -> Result<&Binding<'t>, ExpandError> {
+        match self.inner.get(&name) {
             Some(binding) => Ok(binding),
             None => Err(ExpandError::new(
                 span,
@@ -26,7 +26,7 @@ impl<'t> Bindings<'t> {
 
     fn get_fragment(
         &self,
-        name: &Symbol,
+        name: SymbolRef<'t>,
         mut span: Span,
         nesting: &mut [NestingState],
         marker: impl Fn(&mut Span),
@@ -82,7 +82,7 @@ impl<'t> Bindings<'t> {
                     | MetaVarKind::Expr(_)
                     | MetaVarKind::Ident => {
                         builder.push(tt::Leaf::Ident(tt::Ident {
-                            sym: sym::missing,
+                            sym: sym_ref::missing,
                             span,
                             kind: tt::IdentKind::Normal,
                         }));
@@ -95,7 +95,7 @@ impl<'t> Bindings<'t> {
                                 spacing: tt::Spacing::Joint,
                             }),
                             tt::Leaf::Ident(tt::Ident {
-                                sym: sym::missing,
+                                sym: sym_ref::missing,
                                 span,
                                 kind: tt::IdentKind::Normal,
                             }),
@@ -103,7 +103,7 @@ impl<'t> Bindings<'t> {
                     }
                     MetaVarKind::Literal => {
                         builder.push(tt::Leaf::Ident(tt::Ident {
-                            sym: sym::missing,
+                            sym: sym_ref::missing,
                             span,
                             kind: tt::IdentKind::Normal,
                         }));
@@ -174,12 +174,12 @@ fn expand_subtree(
     'ops: for op in template.iter() {
         match op {
             Op::Literal(it) => builder.push(tt::Leaf::from({
-                let mut it = it.clone();
+                let mut it = it.as_ref();
                 marker(&mut it.span);
                 it
             })),
             Op::Ident(it) => builder.push(tt::Leaf::from({
-                let mut it = it.clone();
+                let mut it = it.as_ref();
                 marker(&mut it.span);
                 it
             })),
@@ -202,7 +202,7 @@ fn expand_subtree(
             }
             Op::Var { name, id, .. } => {
                 let ExpandResult { value: (), err: e } =
-                    expand_var(ctx, name, *id, builder, marker);
+                    expand_var(ctx, name.as_ref(), *id, builder, marker);
                 err = err.or(e);
             }
             Op::Repeat { tokens: subtree, kind, separator } => {
@@ -212,7 +212,8 @@ fn expand_subtree(
             }
             Op::Ignore { name, id } => {
                 // Expand the variable, but ignore the result. This registers the repetition count.
-                let e = ctx.bindings.get_fragment(name, *id, &mut ctx.nesting, marker).err();
+                let e =
+                    ctx.bindings.get_fragment(name.as_ref(), *id, &mut ctx.nesting, marker).err();
                 // FIXME: The error gets dropped if there were any previous errors.
                 // This should be reworked in a way where the errors can be combined
                 // and reported rather than storing the first error encountered.
@@ -222,7 +223,7 @@ fn expand_subtree(
                 let index =
                     ctx.nesting.get(ctx.nesting.len() - 1 - depth).map_or(0, |nest| nest.idx);
                 builder.push(tt::Leaf::Literal(tt::Literal {
-                    text_and_suffix: sym::Integer::get(index),
+                    text_and_suffix: sym::Integer::get(index).as_ref(),
                     span: ctx.call_site,
                     kind: tt::LitKind::Integer,
                     suffix_len: 0,
@@ -234,14 +235,14 @@ fn expand_subtree(
                     0
                 });
                 builder.push(tt::Leaf::Literal(tt::Literal {
-                    text_and_suffix: sym::Integer::get(length),
+                    text_and_suffix: sym::Integer::get(length).as_ref(),
                     span: ctx.call_site,
                     kind: tt::LitKind::Integer,
                     suffix_len: 0,
                 }));
             }
             Op::Count { name, depth } => {
-                let mut binding = match ctx.bindings.get(name, ctx.call_site) {
+                let mut binding = match ctx.bindings.get(name.as_ref(), ctx.call_site) {
                     Ok(b) => b,
                     Err(e) => {
                         err = err.or(Some(e));
@@ -278,7 +279,7 @@ fn expand_subtree(
                 let res = count(binding, 0, *depth);
 
                 builder.push(tt::Leaf::Literal(tt::Literal {
-                    text_and_suffix: sym::Integer::get(res),
+                    text_and_suffix: sym::Integer::get(res).as_ref(),
                     span: ctx.call_site,
                     suffix_len: 0,
                     kind: tt::LitKind::Integer,
@@ -301,7 +302,7 @@ fn expand_subtree(
                             // err at it.
                             // FIXME: Do what rustc does for repetitions.
                             let var_value = match ctx.bindings.get_fragment(
-                                &var.sym,
+                                var.sym.as_ref(),
                                 var.span,
                                 &mut ctx.nesting,
                                 marker,
@@ -369,7 +370,7 @@ fn expand_subtree(
                 builder.push(tt::Leaf::Ident(tt::Ident {
                     kind,
                     span: result_span,
-                    sym: Symbol::intern(&concatenated),
+                    sym: Symbol::intern(&concatenated).as_ref(),
                 }));
             }
         }
@@ -379,13 +380,13 @@ fn expand_subtree(
 
 fn expand_var(
     ctx: &mut ExpandCtx<'_>,
-    v: &Symbol,
+    v: SymbolRef<'_>,
     id: Span,
     builder: &mut tt::TopSubtreeBuilder,
     marker: impl Fn(&mut Span) + Copy,
 ) -> ExpandResult<()> {
     // We already handle $crate case in mbe parser
-    debug_assert!(*v != sym::crate_);
+    debug_assert!(v != sym_ref::crate_);
 
     match ctx.bindings.get_fragment(v, id, &mut ctx.nesting, marker) {
         Ok(fragment) => {
@@ -508,8 +509,8 @@ fn expand_repeat(
 
         if let Some(sep) = separator {
             match sep {
-                Separator::Ident(ident) => builder.push(tt::Leaf::from(ident.clone())),
-                Separator::Literal(lit) => builder.push(tt::Leaf::from(lit.clone())),
+                Separator::Ident(ident) => builder.push(tt::Leaf::from(ident.as_ref())),
+                Separator::Literal(lit) => builder.push(tt::Leaf::from(lit.as_ref())),
                 Separator::Puncts(puncts) => {
                     for &punct in puncts {
                         builder.push(tt::Leaf::from(punct));
@@ -517,7 +518,7 @@ fn expand_repeat(
                 }
                 Separator::Lifetime(punct, ident) => {
                     builder.push(tt::Leaf::from(*punct));
-                    builder.push(tt::Leaf::from(ident.clone()));
+                    builder.push(tt::Leaf::from(ident.as_ref()));
                 }
             };
         }

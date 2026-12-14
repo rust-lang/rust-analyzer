@@ -3,10 +3,10 @@
 use proc_macro_api::token_stream::SpanLike;
 
 pub(super) mod ours {
-    pub(crate) type Literal<Span> = tt::Literal<Span>;
-    pub(crate) type Punct<Span> = tt::Punct<Span>;
-    pub(crate) type Ident<Span> = tt::Ident<Span>;
-    pub(crate) type Leaf<Span> = tt::Leaf<Span>;
+    pub(crate) type Literal<Span> = proc_macro_api::token_stream::Literal<Span>;
+    pub(crate) type Punct<Span> = proc_macro_api::token_stream::Punct<Span>;
+    pub(crate) type Ident<Span> = proc_macro_api::token_stream::Ident<Span>;
+    pub(crate) type Leaf<Span> = proc_macro_api::token_stream::Leaf<Span>;
     pub(crate) type Group<Span> = proc_macro_api::token_stream::Group<Span>;
     pub(crate) type TokenTree<Span> = proc_macro_api::token_stream::TokenTree<Span>;
     pub(crate) type TokenStream<Span> = proc_macro_api::token_stream::TokenStream<Span>;
@@ -112,11 +112,14 @@ pub(super) fn literal_from_bridge<Span>(literal: bridge::Literal<Span>) -> ours:
     };
     match literal.suffix {
         Some(suffix) => {
-            tt::Literal::new(literal.symbol.as_str(), literal.span, kind, suffix.as_str())
+            ours::Literal::new(literal.symbol.as_str(), literal.span, kind, suffix.as_str())
         }
-        None => {
-            tt::Literal { text_and_suffix: literal.symbol, span: literal.span, kind, suffix_len: 0 }
-        }
+        None => ours::Literal {
+            text_and_suffix: literal.symbol,
+            span: literal.span,
+            kind,
+            suffix_len: 0,
+        },
     }
 }
 

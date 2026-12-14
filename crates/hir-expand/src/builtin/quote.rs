@@ -1,14 +1,14 @@
 //! A simplified version of quote-crate like quasi quote macro
 
-use intern::{Symbol, sym};
+use intern::{Symbol, SymbolRef, sym, sym_ref};
 use span::Span;
 use syntax::ToSmolStr;
 use tt::IdentKind;
 
 use crate::{name::Name, tt::TopSubtreeBuilder};
 
-pub(crate) fn dollar_crate(span: Span) -> tt::Ident {
-    tt::Ident { sym: sym::dollar_crate, span, kind: tt::IdentKind::Normal }
+pub(crate) fn dollar_crate(span: Span) -> tt::Ident<'static> {
+    tt::Ident { sym: sym_ref::dollar_crate, span, kind: tt::IdentKind::Normal }
 }
 
 // A helper macro quote macro
@@ -78,7 +78,7 @@ macro_rules! quote_impl__ {
     ($span:ident $builder:ident $tt:ident ) => {
         $builder.push(
             $crate::tt::Leaf::Ident($crate::tt::Ident {
-                sym: intern::Symbol::intern(stringify!($tt)),
+                sym: intern::Symbol::intern(stringify!($tt)).as_ref(),
                 span: $span,
                 kind: tt::IdentKind::Normal,
             })
@@ -180,12 +180,11 @@ impl ToTokenTree for crate::tt::TtElement<'_> {
 }
 
 macro_rules! impl_to_to_tokentrees {
-    ($($span:ident: $ty:ty => $this:ident $im:block;)*) => {
+    ($($span:ident: $ty:ty => $this:ident $im:block $(.$as_ref:ident ())?;)*) => {
         $(
             impl ToTokenTree for $ty {
                 fn to_tokens($this, $span: Span, builder: &mut TopSubtreeBuilder) {
-                    let leaf: $crate::tt::Leaf = $im.into();
-                    builder.push(leaf);
+                    builder.push($crate::tt::Leaf::from($im $(.$as_ref ())?) );
                 }
             }
         )*
@@ -198,24 +197,31 @@ impl<T: ToTokenTree + Clone> ToTokenTree for &T {
 }
 
 impl_to_to_tokentrees! {
-    span: u32 => self { crate::tt::Literal{text_and_suffix: sym::Integer::get(self as _), span, kind: tt::LitKind::Integer, suffix_len: 0 } };
-    span: usize => self { crate::tt::Literal{text_and_suffix: sym::Integer::get(self as _), span, kind: tt::LitKind::Integer, suffix_len: 0 } };
-    span: i32 => self { crate::tt::Literal{text_and_suffix: sym::Integer::get(self as _), span, kind: tt::LitKind::Integer, suffix_len: 0 } };
-    span: bool => self { crate::tt::Ident{sym: if self { sym::true_ } else { sym::false_ }, span, kind: tt::IdentKind::Normal } };
-    _span: crate::tt::Leaf => self { self };
-    _span: crate::tt::Literal => self { self };
-    _span: crate::tt::Ident => self { self };
+    span: u32 => self { crate::tt::OwnedLiteral{text_and_suffix: sym::Integer::get(self as _), span, kind: tt::LitKind::Integer, suffix_len: 0 } }.as_ref();
+    span: usize => self { crate::tt::OwnedLiteral{text_and_suffix: sym::Integer::get(self as _), span, kind: tt::LitKind::Integer, suffix_len: 0 } }.as_ref();
+    span: i32 => self { crate::tt::OwnedLiteral{text_and_suffix: sym::Integer::get(self as _), span, kind: tt::LitKind::Integer, suffix_len: 0 } }.as_ref();
+    span: bool => self { crate::tt::Ident{sym: if self { sym_ref::true_ } else { sym_ref::false_ }, span, kind: tt::IdentKind::Normal } };
+    _span: crate::tt::Leaf<'_> => self { self };
+    _span: crate::tt::Literal<'_> => self { self };
+    _span: crate::tt::Ident<'_> => self { self };
     _span: crate::tt::Punct => self { self };
-    span: &str => self { crate::tt::Literal{text_and_suffix: Symbol::intern(&self.escape_default().to_smolstr()), span, kind: tt::LitKind::Str, suffix_len: 0 }};
-    span: String => self { crate::tt::Literal{text_and_suffix: Symbol::intern(&self.escape_default().to_smolstr()), span, kind: tt::LitKind::Str, suffix_len: 0 }};
+    _span: crate::tt::OwnedLeaf => self { self }.as_ref();
+    _span: crate::tt::OwnedLiteral => self { self }.as_ref();
+    _span: crate::tt::OwnedIdent => self { self }.as_ref();
+    span: &str => self { crate::tt::OwnedLiteral{text_and_suffix: Symbol::intern(&self.escape_default().to_smolstr()), span, kind: tt::LitKind::Str, suffix_len: 0 }}.as_ref();
+    span: String => self { crate::tt::OwnedLiteral{text_and_suffix: Symbol::intern(&self.escape_default().to_smolstr()), span, kind: tt::LitKind::Str, suffix_len: 0 }}.as_ref();
     span: Name => self {
         let (kind, s) = IdentKind::split_from_symbol(self.as_str());
-        crate::tt::Ident{sym: Symbol::intern(s), span, kind }
-    };
+        crate::tt::OwnedIdent{sym: Symbol::intern(s), span, kind }
+    }.as_ref();
     span: Symbol => self {
         let (kind, s) = IdentKind::split_from_symbol(self.as_str());
-        crate::tt::Ident{sym: Symbol::intern(s), span, kind }
-    };
+        crate::tt::OwnedIdent{sym: Symbol::intern(s), span, kind }
+    }.as_ref();
+    span: SymbolRef<'_> => self {
+        let (kind, s) = IdentKind::split_from_symbol(self.as_str());
+        crate::tt::OwnedIdent{sym: Symbol::intern(s), span, kind }
+    }.as_ref();
 }
 
 #[cfg(test)]
@@ -260,9 +266,9 @@ mod tests {
         assert_eq!(quote!(DUMMY =>#s).to_string(), "\"hello\"");
     }
 
-    fn mk_ident(name: &str) -> crate::tt::Ident {
+    fn mk_ident(name: &str) -> crate::tt::OwnedIdent {
         let (kind, s) = IdentKind::split_from_symbol(name);
-        crate::tt::Ident { sym: Symbol::intern(s), span: DUMMY, kind }
+        crate::tt::OwnedIdent { sym: Symbol::intern(s), span: DUMMY, kind }
     }
 
     #[test]

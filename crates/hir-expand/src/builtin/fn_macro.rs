@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use base_db::{AnchoredPath, SourceDatabase};
 use cfg::CfgExpr;
 use either::Either;
-use intern::{Symbol, sym};
+use intern::{Symbol, SymbolRef, sym_ref};
 use itertools::Itertools;
 use mbe::{DelimiterKind, expect_fragment};
 use span::{Edition, FileId, Span};
@@ -40,7 +40,7 @@ macro_rules! register_builtin {
 
             fn find_by_name(ident: &name::Name) -> Option<Self> {
                 match ident {
-                    $( id if *id == sym::$name => Some(Self::$kind), )*
+                    $( id if *id == sym_ref::$name => Some(Self::$kind), )*
                     _ => None,
                 }
             }
@@ -137,7 +137,7 @@ register_builtin! {
     (option_env, OptionEnv) => option_env_expand,
 }
 
-fn mk_forced_kw(span: Span, sym: Symbol) -> tt::Leaf {
+fn mk_forced_kw(span: Span, sym: SymbolRef<'_>) -> tt::Leaf<'_> {
     crate::tt::Leaf::Ident(tt::Ident { sym, span, kind: tt::IdentKind::ForcedKeyword })
 }
 
@@ -164,7 +164,7 @@ fn line_expand(
     // not incremental
     ExpandResult::ok(tt::TopSubtree::invisible_from_leaves(
         span,
-        [tt::Leaf::Literal(tt::Literal::new("0", span, tt::LitKind::Integer, "u32"))],
+        [tt::Leaf::Literal(tt::OwnedLiteral::new("0", span, tt::LitKind::Integer, "u32").as_ref())],
     ))
 }
 
@@ -263,7 +263,7 @@ fn format_args_expand(
     tt: &tt::TopSubtree,
     span: Span,
 ) -> ExpandResult<tt::TopSubtree> {
-    let kw = mk_forced_kw(span, sym::format_args);
+    let kw = mk_forced_kw(span, sym_ref::format_args);
     let mut tt = tt.clone();
     tt.set_top_subtree_delimiter_kind(tt::DelimiterKind::Parenthesis);
     ExpandResult::ok(quote! {span =>
@@ -277,16 +277,17 @@ fn format_args_nl_expand(
     tt: &tt::TopSubtree,
     span: Span,
 ) -> ExpandResult<tt::TopSubtree> {
-    let kw = mk_forced_kw(span, sym::format_args);
+    let kw = mk_forced_kw(span, sym_ref::format_args);
     let mut tt = tt.clone();
     tt.set_top_subtree_delimiter_kind(tt::DelimiterKind::Parenthesis);
     let lit = tt.as_token_trees().iter_flat_tokens().nth(1);
     if let Some(tt::TokenTree::Leaf(tt::Leaf::Literal(
-        mut lit @ tt::Literal { kind: tt::LitKind::Str, .. },
+        lit @ tt::Literal { kind: tt::LitKind::Str, .. },
     ))) = lit
     {
         let (text, suffix) = lit.text_and_suffix();
-        lit.text_and_suffix = Symbol::intern(&format_smolstr!("{text}\\n{suffix}"));
+        let text_and_suffix = Symbol::intern(&format_smolstr!("{text}\\n{suffix}"));
+        let lit = tt::Literal { text_and_suffix: text_and_suffix.as_ref(), ..lit };
         tt.set_token(1, lit.into());
     }
     ExpandResult::ok(quote! {span =>
@@ -302,7 +303,7 @@ fn asm_expand(
 ) -> ExpandResult<tt::TopSubtree> {
     let mut tt = tt.clone();
     tt.set_top_subtree_delimiter_kind(tt::DelimiterKind::Parenthesis);
-    let kw = mk_forced_kw(span, sym::asm);
+    let kw = mk_forced_kw(span, sym_ref::asm);
     let expanded = quote! {span =>
         #kw #tt
     };
@@ -317,7 +318,7 @@ fn global_asm_expand(
 ) -> ExpandResult<tt::TopSubtree> {
     let mut tt = tt.clone();
     tt.set_top_subtree_delimiter_kind(tt::DelimiterKind::Parenthesis);
-    let kw = mk_forced_kw(span, sym::global_asm);
+    let kw = mk_forced_kw(span, sym_ref::global_asm);
     let expanded = quote! {span =>
         #kw #tt
     };
@@ -332,7 +333,7 @@ fn naked_asm_expand(
 ) -> ExpandResult<tt::TopSubtree> {
     let mut tt = tt.clone();
     tt.set_top_subtree_delimiter_kind(tt::DelimiterKind::Parenthesis);
-    let kw = mk_forced_kw(span, sym::naked_asm);
+    let kw = mk_forced_kw(span, sym_ref::naked_asm);
     let expanded = quote! {span =>
         #kw #tt
     };
@@ -352,7 +353,7 @@ fn cfg_select_expand(
     let mut expand_to = None;
     while let Some(next) = iter.peek() {
         let active = if let tt::TtElement::Leaf(tt::Leaf::Ident(ident)) = next
-            && ident.sym == sym::underscore
+            && ident.sym == sym_ref::underscore
         {
             iter.next();
             true
@@ -434,7 +435,7 @@ fn cfg_expand(
     tt: &tt::TopSubtree,
     span: Span,
 ) -> ExpandResult<tt::TopSubtree> {
-    let kw = mk_forced_kw(span, sym::cfg);
+    let kw = mk_forced_kw(span, sym_ref::cfg);
     // Support ide features, like completion and hover
     // This implementation should not be used for 'cfg_select' because 'cfg_select' expands any token.
     let expanded = quote! {span =>
@@ -452,7 +453,8 @@ fn panic_expand(
     let dollar_crate = dollar_crate(span);
     let call_site_span = span_with_call_site_ctxt(db, span, id.into(), Edition::CURRENT);
 
-    let mac = if use_panic_2021(db, call_site_span) { sym::panic_2021 } else { sym::panic_2015 };
+    let mac =
+        if use_panic_2021(db, call_site_span) { sym_ref::panic_2021 } else { sym_ref::panic_2015 };
 
     // Pass the original arguments
     let subtree = WithDelimiter {
@@ -480,9 +482,9 @@ fn unreachable_expand(
     let call_site_span = span_with_call_site_ctxt(db, span, id.into(), Edition::CURRENT);
 
     let mac = if use_panic_2021(db, call_site_span) {
-        sym::unreachable_2021
+        sym_ref::unreachable_2021
     } else {
-        sym::unreachable_2015
+        sym_ref::unreachable_2015
     };
 
     // Pass the original arguments
@@ -512,7 +514,7 @@ fn use_panic_2021(db: &dyn SourceDatabase, span: Span) -> bool {
         // FIXME: Record allow_internal_unstable in the macro def (not been done yet because it
         // would consume quite a bit extra memory for all call locs...)
         // if let Some(features) = expn.def.allow_internal_unstable {
-        //     if features.iter().any(|&f| f == sym::edition_panic) {
+        //     if features.iter().any(|&f| f == sym_ref::edition_panic) {
         //         span = expn.call_site;
         //         continue;
         //     }
@@ -603,7 +605,7 @@ fn concat_expand(
             }
             // handle boolean literals
             TtElement::Leaf(tt::Leaf::Ident(id))
-                if i % 2 == 0 && (id.sym == sym::true_ || id.sym == sym::false_) =>
+                if i % 2 == 0 && (id.sym == sym_ref::true_ || id.sym == sym_ref::false_) =>
             {
                 text.push_str(id.sym.as_str());
                 record_span(id.span);
@@ -708,7 +710,9 @@ fn concat_bytes_expand(
     ExpandResult {
         value: tt::TopSubtree::invisible_from_leaves(
             span,
-            [tt::Leaf::Literal(tt::Literal::new_no_suffix(&bytes, span, tt::LitKind::ByteStr))],
+            [tt::Leaf::Literal(
+                tt::OwnedLiteral::new_no_suffix(&bytes, span, tt::LitKind::ByteStr).as_ref(),
+            )],
         ),
         err,
     }
@@ -864,7 +868,7 @@ fn include_bytes_expand(
     span: Span,
 ) -> ExpandResult<tt::TopSubtree> {
     // FIXME: actually read the file here if the user asked for macro expansion
-    let kw = mk_forced_kw(span, sym::include_bytes);
+    let kw = mk_forced_kw(span, sym_ref::include_bytes);
     let res = quote! {span =>
         #kw
     };
@@ -1008,6 +1012,6 @@ fn pattern_type_expand(
 ) -> ExpandResult<tt::TopSubtree> {
     let mut tt = tt.clone();
     tt.set_top_subtree_delimiter_kind(tt::DelimiterKind::Invisible);
-    let kw = mk_forced_kw(call_site, sym::pattern_type);
+    let kw = mk_forced_kw(call_site, sym_ref::pattern_type);
     ExpandResult::ok(quote! {call_site => #kw ( #tt ) })
 }

@@ -10,7 +10,7 @@ pub struct Cursor<'a> {
     /// The number of times we called [`Self::advance()`]. Also the index of [`Self::next`].
     advances_count: usize,
     len: usize,
-    next: Option<TokenTree>,
+    next: Option<TokenTree<'a>>,
     subtrees_stack: Vec<(usize, Subtree)>,
 }
 
@@ -62,7 +62,7 @@ impl<'a> Cursor<'a> {
     }
 
     /// Returns the `TokenTree` at the cursor if it is not at the end of a subtree.
-    pub fn token_tree(&self) -> Option<TokenTree> {
+    pub fn token_tree(&self) -> Option<TokenTree<'a>> {
         if let Some((last_subtree_idx, last_subtree)) = self.last_subtree() {
             // +1 because `Subtree.len` excludes the subtree itself.
             if last_subtree_idx + last_subtree.usize_len() + 1 == self.advances_count {
@@ -109,7 +109,7 @@ impl<'a> Cursor<'a> {
         self.advance();
     }
 
-    pub fn peek_two_leaves(&self) -> Option<[Leaf; 2]> {
+    pub fn peek_two_leaves(&self) -> Option<[Leaf<'a>; 2]> {
         if let Some((last_subtree_idx, last_subtree)) = self.last_subtree() {
             // +1 because `Subtree.len` excludes the subtree itself.
             let last_end = last_subtree_idx + last_subtree.usize_len() + 1;

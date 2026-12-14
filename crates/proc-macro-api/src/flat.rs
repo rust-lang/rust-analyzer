@@ -41,10 +41,11 @@ mod ra_side;
 
 use std::{borrow::Borrow, collections::VecDeque, marker::PhantomData};
 
-use intern::Symbol;
+use intern::{Symbol, SymbolLike};
 use rustc_hash::FxHashMap;
 use serde_derive::{Deserialize, Serialize};
 use span::{EditionedFileId, ErasedFileAstId, Span, SpanAnchor, SyntaxContext, TextRange};
+use tt::leaf_types::{Ident, Leaf, Literal, Punct};
 
 use crate::{
     legacy_protocol::SpanId,
@@ -337,8 +338,9 @@ enum SubtreeOrLeafRef<'a, Span, W: WriterTrait<'a, Span>> {
 }
 
 trait WriterTrait<'a, Span>: Sized {
+    type Symbol: SymbolLike;
     type Subtree;
-    type Leaf: Borrow<tt::Leaf<Span>>;
+    type Leaf: Borrow<Leaf<Self::Symbol, Span>>;
 
     type SubtreeIter;
 
@@ -382,7 +384,7 @@ impl<'a, ST: SpanTransformer, W: WriterTrait<'a, ST::Span>> Writer<'a, '_, ST, W
                     idx << 2
                 }
                 SubtreeOrLeafRef::Leaf(leaf) => match leaf.borrow() {
-                    tt::Leaf::Literal(lit) => {
+                    Leaf::Literal(lit) => {
                         let idx = self.literal.len() as u32;
                         let id = self.token_id_of(lit.span);
                         let (text, suffix) = if self.version >= EXTENDED_LEAF_DATA {
@@ -418,13 +420,13 @@ impl<'a, ST: SpanTransformer, W: WriterTrait<'a, ST::Span>> Writer<'a, '_, ST, W
                         });
                         (idx << 2) | 0b01
                     }
-                    tt::Leaf::Punct(punct) => {
+                    Leaf::Punct(punct) => {
                         let idx = self.punct.len() as u32;
                         let id = self.token_id_of(punct.span);
                         self.punct.push(PunctRepr { char: punct.char, spacing: punct.spacing, id });
                         (idx << 2) | 0b10
                     }
-                    tt::Leaf::Ident(ident) => {
+                    Leaf::Ident(ident) => {
                         let idx = self.ident.len() as u32;
                         let id = self.token_id_of(ident.span);
                         // FIXME(ChayimFriedman2): We don't handle forced keywords here yet.
@@ -456,9 +458,7 @@ impl<'a, ST: SpanTransformer, W: WriterTrait<'a, ST::Span>> Writer<'a, '_, ST, W
         self.work.push_back((idx, len, contents));
         idx as u32
     }
-}
 
-impl<'a, ST: SpanTransformer, W: WriterTrait<'a, ST::Span>> Writer<'a, '_, ST, W> {
     fn token_id_of(&mut self, span: ST::Span) -> SpanId {
         ST::token_id_of(self.span_data_table, span)
     }
@@ -476,7 +476,7 @@ impl<'a, ST: SpanTransformer, W: WriterTrait<'a, ST::Span>> Writer<'a, '_, ST, W
 trait ReaderTrait<Span> {
     type TokenTree;
 
-    fn leaf(leaf: tt::Leaf<Span>) -> Self::TokenTree;
+    fn leaf(leaf: Leaf<Symbol, Span>) -> Self::TokenTree;
 
     fn append_subtree(
         delimiter: tt::Delimiter<Span>,
@@ -526,8 +526,8 @@ impl<ST: SpanTransformer, R: ReaderTrait<ST::Span>> Reader<'_, ST, R> {
                         let repr = &self.literal[idx];
                         let text = self.text[repr.text as usize].as_str();
                         let span = read_span(repr.id);
-                        s.push(R::leaf(tt::Leaf::Literal(if self.version >= EXTENDED_LEAF_DATA {
-                            tt::Literal::new(
+                        s.push(R::leaf(Leaf::Literal(if self.version >= EXTENDED_LEAF_DATA {
+                            Literal::new(
                                 text,
                                 span,
                                 match u16::to_le_bytes(repr.kind) {
@@ -556,7 +556,7 @@ impl<ST: SpanTransformer, R: ReaderTrait<ST::Span>> Reader<'_, ST, R> {
                     }
                     0b10 => {
                         let repr = &self.punct[idx];
-                        s.push(R::leaf(tt::Leaf::Punct(tt::Punct {
+                        s.push(R::leaf(Leaf::Punct(Punct {
                             char: repr.char,
                             spacing: repr.spacing,
                             span: read_span(repr.id),
@@ -577,7 +577,7 @@ impl<ST: SpanTransformer, R: ReaderTrait<ST::Span>> Reader<'_, ST, R> {
                         } else {
                             tt::IdentKind::split_from_symbol(text)
                         };
-                        s.push(R::leaf(tt::Leaf::Ident(tt::Ident {
+                        s.push(R::leaf(Leaf::Ident(Ident {
                             sym: Symbol::intern(text),
                             span: read_span(repr.id),
                             kind,

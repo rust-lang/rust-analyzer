@@ -142,35 +142,35 @@ fn invocation_fixtures(
     fn collect_from_op(op: &Op, builder: &mut tt::TopSubtreeBuilder, seed: &mut usize) {
         return match op {
             Op::Var { kind, .. } => match kind.as_ref() {
-                Some(MetaVarKind::Ident) => builder.push(make_ident("foo")),
-                Some(MetaVarKind::Ty) => builder.push(make_ident("Foo")),
-                Some(MetaVarKind::Tt) => builder.push(make_ident("foo")),
-                Some(MetaVarKind::Vis) => builder.push(make_ident("pub")),
-                Some(MetaVarKind::Pat) => builder.push(make_ident("foo")),
-                Some(MetaVarKind::Path) => builder.push(make_ident("foo")),
-                Some(MetaVarKind::Literal) => builder.push(make_literal("1")),
-                Some(MetaVarKind::Expr(_)) => builder.push(make_ident("foo")),
+                Some(MetaVarKind::Ident) => builder.push(make_ident("foo").as_ref()),
+                Some(MetaVarKind::Ty) => builder.push(make_ident("Foo").as_ref()),
+                Some(MetaVarKind::Tt) => builder.push(make_ident("foo").as_ref()),
+                Some(MetaVarKind::Vis) => builder.push(make_ident("pub").as_ref()),
+                Some(MetaVarKind::Pat) => builder.push(make_ident("foo").as_ref()),
+                Some(MetaVarKind::Path) => builder.push(make_ident("foo").as_ref()),
+                Some(MetaVarKind::Literal) => builder.push(make_literal("1").as_ref()),
+                Some(MetaVarKind::Expr(_)) => builder.push(make_ident("foo").as_ref()),
                 Some(MetaVarKind::Lifetime) => {
-                    builder.push(make_punct('\''));
-                    builder.push(make_ident("a"));
+                    builder.push(make_punct('\'').as_ref());
+                    builder.push(make_ident("a").as_ref());
                 }
                 Some(MetaVarKind::Block) => make_subtree(tt::DelimiterKind::Brace, builder),
                 Some(MetaVarKind::Item) => {
-                    builder.push(make_ident("fn"));
-                    builder.push(make_ident("foo"));
+                    builder.push(make_ident("fn").as_ref());
+                    builder.push(make_ident("foo").as_ref());
                     make_subtree(tt::DelimiterKind::Parenthesis, builder);
                     make_subtree(tt::DelimiterKind::Brace, builder);
                 }
                 Some(MetaVarKind::Meta) => {
-                    builder.push(make_ident("foo"));
+                    builder.push(make_ident("foo").as_ref());
                     make_subtree(tt::DelimiterKind::Parenthesis, builder);
                 }
 
                 None => (),
                 Some(kind) => panic!("Unhandled kind {kind:?}"),
             },
-            Op::Literal(it) => builder.push(tt::Leaf::from(it.clone())),
-            Op::Ident(it) => builder.push(tt::Leaf::from(it.clone())),
+            Op::Literal(it) => builder.push(tt::Leaf::from(it.as_ref())),
+            Op::Ident(it) => builder.push(tt::Leaf::from(it.as_ref())),
             Op::Punct(puncts) => {
                 for punct in puncts.as_slice() {
                     builder.push(tt::Leaf::from(*punct));
@@ -191,8 +191,8 @@ fn invocation_fixtures(
                         && let Some(sep) = separator
                     {
                         match &**sep {
-                            Separator::Literal(it) => builder.push(tt::Leaf::Literal(it.clone())),
-                            Separator::Ident(it) => builder.push(tt::Leaf::Ident(it.clone())),
+                            Separator::Literal(it) => builder.push(tt::Leaf::Literal(it.as_ref())),
+                            Separator::Ident(it) => builder.push(tt::Leaf::Ident(it.as_ref())),
                             Separator::Puncts(puncts) => {
                                 for it in puncts {
                                     builder.push(tt::Leaf::Punct(*it))
@@ -200,7 +200,7 @@ fn invocation_fixtures(
                             }
                             Separator::Lifetime(punct, ident) => {
                                 builder.push(tt::Leaf::Punct(*punct));
-                                builder.push(tt::Leaf::Ident(ident.clone()));
+                                builder.push(tt::Leaf::Ident(ident.as_ref()));
                             }
                         };
                     }
@@ -225,18 +225,18 @@ fn invocation_fixtures(
             *seed = usize::wrapping_add(usize::wrapping_mul(*seed, a), c);
             *seed
         }
-        fn make_ident(ident: &str) -> tt::Leaf {
-            tt::Leaf::Ident(tt::Ident {
+        fn make_ident(ident: &str) -> tt::OwnedLeaf {
+            tt::OwnedLeaf::Ident(tt::OwnedIdent {
                 span: DUMMY,
                 sym: Symbol::intern(ident),
                 kind: tt::IdentKind::Normal,
             })
         }
-        fn make_punct(char: char) -> tt::Leaf {
-            tt::Leaf::Punct(tt::Punct { span: DUMMY, char, spacing: tt::Spacing::Alone })
+        fn make_punct(char: char) -> tt::OwnedLeaf {
+            tt::OwnedLeaf::Punct(tt::Punct { span: DUMMY, char, spacing: tt::Spacing::Alone })
         }
-        fn make_literal(lit: &str) -> tt::Leaf {
-            tt::Leaf::Literal(tt::Literal::new_no_suffix(lit, DUMMY, tt::LitKind::Str))
+        fn make_literal(lit: &str) -> tt::OwnedLeaf {
+            tt::OwnedLeaf::Literal(tt::OwnedLiteral::new_no_suffix(lit, DUMMY, tt::LitKind::Str))
         }
         fn make_subtree(kind: tt::DelimiterKind, builder: &mut tt::TopSubtreeBuilder) {
             builder.open(kind, DUMMY);

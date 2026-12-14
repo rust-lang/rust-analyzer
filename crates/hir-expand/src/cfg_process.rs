@@ -51,7 +51,8 @@ fn macro_input_callback(
     krate: Crate,
     default_span: Span,
     span_map: SpanMap<'_>,
-) -> impl FnMut(&mut PreorderWithTokens, &WalkEvent<SyntaxElement>) -> (bool, Vec<tt::Leaf>) {
+) -> impl FnMut(&mut PreorderWithTokens, &WalkEvent<SyntaxElement>) -> (bool, Vec<tt::Leaf<'static>>)
+{
     let cfg_options = OnceCell::new();
     let cfg_options = move || *cfg_options.get_or_init(|| krate.cfg_options(db));
 

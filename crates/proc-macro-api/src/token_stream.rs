@@ -4,10 +4,12 @@ use core::fmt;
 use std::{mem, rc::Rc};
 
 use intern::{Symbol, sym};
-use tt::{
-    Delimiter, DelimiterKind, Ident, IdentKind, Leaf, LitKind, Literal, Punct, Spacing,
-    literal_from_lexer,
-};
+use tt::{Delimiter, DelimiterKind, IdentKind, LitKind, Spacing, literal_from_lexer};
+
+pub type Literal<Span> = tt::leaf_types::Literal<Symbol, Span>;
+pub type Punct<Span> = tt::leaf_types::Punct<Span>;
+pub type Ident<Span> = tt::leaf_types::Ident<Symbol, Span>;
+pub type Leaf<Span> = tt::leaf_types::Leaf<Symbol, Span>;
 
 /// Trait for allowing tests to parse tokenstreams with dynamic span ranges
 pub trait SpanLike: Copy {

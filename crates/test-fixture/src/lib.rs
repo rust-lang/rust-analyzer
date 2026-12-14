@@ -22,7 +22,7 @@ use hir_expand::{
         ProcMacro, ProcMacroExpander, ProcMacroExpansionError, ProcMacroKind, ProcMacrosBuilder,
     },
     quote,
-    tt::{Leaf, TokenTree, TopSubtree, TopSubtreeBuilder, TtElement, TtIter},
+    tt::{TokenTree, TopSubtree, TopSubtreeBuilder, TtElement, TtIter},
 };
 use intern::{Symbol, sym};
 use paths::AbsPathBuf;
@@ -33,6 +33,7 @@ use test_utils::{
     extract_range_or_offset,
 };
 use triomphe::Arc;
+use tt::OwnedLeaf;
 
 pub const WORKSPACE: base_db::SourceRootId = base_db::SourceRootId(0);
 
@@ -1043,23 +1044,24 @@ impl ProcMacroExpander for ShortenProcMacroExpander {
     ) -> Result<TopSubtree, ProcMacroExpansionError> {
         let mut result = input.clone();
         for (idx, it) in input.as_token_trees().iter_flat_tokens().enumerate() {
-            if let TokenTree::Leaf(mut leaf) = it {
+            if let TokenTree::Leaf(leaf) = it {
+                let mut leaf = leaf.to_owned();
                 modify_leaf(&mut leaf);
-                result.set_token(idx, leaf);
+                result.set_token(idx, leaf.as_ref());
             }
         }
         return Ok(result);
 
-        fn modify_leaf(leaf: &mut Leaf) {
+        fn modify_leaf(leaf: &mut OwnedLeaf) {
             match leaf {
-                Leaf::Literal(it) => {
+                OwnedLeaf::Literal(it) => {
                     // XXX Currently replaces any literals with an empty string, but supporting
                     // "shortening" other literals would be nice.
                     it.text_and_suffix = Symbol::empty();
                     it.suffix_len = 0;
                 }
-                Leaf::Punct(_) => {}
-                Leaf::Ident(it) => {
+                OwnedLeaf::Punct(_) => {}
+                OwnedLeaf::Ident(it) => {
                     it.sym = Symbol::intern(&it.sym.as_str().chars().take(1).collect::<String>());
                 }
             }
@@ -1230,7 +1232,7 @@ impl ProcMacroExpander for GenerateSuffixedTypeProcMacroExpander {
             }
         };
 
-        let generated_ident = tt::Ident {
+        let generated_ident = tt::OwnedIdent {
             sym: Symbol::intern(&format!("{}Suffix", ident.sym)),
             span: ident.span,
             kind: tt::IdentKind::Normal,

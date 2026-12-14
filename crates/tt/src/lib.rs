@@ -16,25 +16,21 @@ stdx::rustc_crates! {
 pub mod buffer;
 #[cfg(feature = "in-ra")]
 pub mod iter;
-mod leaf_types;
+pub mod leaf_types;
 #[cfg(feature = "in-ra")]
 mod storage;
 
 #[cfg(feature = "in-ra")]
 pub use self::in_ra::*;
-pub use self::leaf_types::*;
+pub use self::leaf_types::{
+    DelimSpan, Delimiter, DelimiterKind, IdentKind, LitKind, Spacing, literal_from_lexer,
+    literal_from_str, literal_from_str_or_err,
+};
 
 #[cfg(feature = "in-ra")]
 mod in_ra {
-    use std::fmt;
-
-    use intern::Symbol;
-    use stdx::impl_from;
-
     pub use span::Span;
     pub use text_size::{TextRange, TextSize};
-
-    use crate::{leaf_types::*, storage::TokenTreesSlice};
 
     pub use crate::{
         buffer::Cursor,
@@ -42,15 +38,123 @@ mod in_ra {
         storage::{TopSubtree, TopSubtreeBuilder},
     };
 
+    use std::fmt;
+
+    use intern::{Symbol, SymbolLike, SymbolRef};
+
+    use crate::{
+        leaf_types::{DelimSpan, Delimiter, DelimiterKind, IdentKind, Spacing},
+        storage::TokenTreesSlice,
+    };
+
     pub const MAX_GLUED_PUNCT_LEN: usize = 3;
 
-    #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-    pub enum TokenTree {
-        Leaf(Leaf),
+    #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+    pub enum GenericTokenTree<Symbol> {
+        Leaf(crate::leaf_types::Leaf<Symbol>),
         Subtree(Subtree),
     }
-    impl_from!(Leaf, Subtree for TokenTree);
-    impl TokenTree {
+
+    impl<Symbol> From<crate::leaf_types::Leaf<Symbol>> for GenericTokenTree<Symbol> {
+        #[inline]
+        fn from(value: crate::leaf_types::Leaf<Symbol>) -> Self {
+            Self::Leaf(value)
+        }
+    }
+    impl<Symbol> From<Subtree> for GenericTokenTree<Symbol> {
+        #[inline]
+        fn from(value: Subtree) -> Self {
+            Self::Subtree(value)
+        }
+    }
+
+    pub type Literal<'tree> = crate::leaf_types::Literal<SymbolRef<'tree>, Span>;
+    pub type Punct = crate::leaf_types::Punct<Span>;
+    pub type Ident<'tree> = crate::leaf_types::Ident<SymbolRef<'tree>, Span>;
+    pub type Leaf<'tree> = crate::leaf_types::Leaf<SymbolRef<'tree>, Span>;
+    pub type TokenTree<'tree> = GenericTokenTree<SymbolRef<'tree>>;
+
+    pub type OwnedLiteral = crate::leaf_types::Literal<Symbol, Span>;
+    pub type OwnedIdent = crate::leaf_types::Ident<Symbol, Span>;
+    pub type OwnedLeaf = crate::leaf_types::Leaf<Symbol, Span>;
+    pub type OwnedTokenTree = GenericTokenTree<Symbol>;
+
+    mod conversions {
+        use intern::{Symbol as OwnedSymbol, SymbolLike, SymbolRef};
+
+        use crate::{
+            GenericTokenTree as TokenTree,
+            leaf_types::{Ident, Leaf, Literal},
+        };
+
+        impl<Symbol: SymbolLike> Literal<Symbol> {
+            #[inline]
+            pub fn to_owned(&self) -> Literal<OwnedSymbol> {
+                let Literal { ref text_and_suffix, span, kind, suffix_len } = *self;
+                Literal { text_and_suffix: text_and_suffix.to_owned(), span, kind, suffix_len }
+            }
+
+            #[inline]
+            pub fn as_ref(&self) -> Literal<SymbolRef<'_>> {
+                let Literal { ref text_and_suffix, span, kind, suffix_len } = *self;
+                Literal { text_and_suffix: text_and_suffix.as_ref(), span, kind, suffix_len }
+            }
+        }
+
+        impl<Symbol: SymbolLike> Ident<Symbol> {
+            #[inline]
+            pub fn to_owned(&self) -> Ident<OwnedSymbol> {
+                let Ident { ref sym, span, kind } = *self;
+                Ident { sym: sym.to_owned(), span, kind }
+            }
+
+            #[inline]
+            pub fn as_ref(&self) -> Ident<SymbolRef<'_>> {
+                let Ident { ref sym, span, kind } = *self;
+                Ident { sym: sym.as_ref(), span, kind }
+            }
+        }
+
+        impl<Symbol: SymbolLike> Leaf<Symbol> {
+            #[inline]
+            pub fn to_owned(&self) -> Leaf<OwnedSymbol> {
+                match self {
+                    Leaf::Literal(it) => Leaf::Literal(it.to_owned()),
+                    Leaf::Punct(it) => Leaf::Punct(*it),
+                    Leaf::Ident(it) => Leaf::Ident(it.to_owned()),
+                }
+            }
+
+            #[inline]
+            pub fn as_ref(&self) -> Leaf<SymbolRef<'_>> {
+                match self {
+                    Leaf::Literal(it) => Leaf::Literal(it.as_ref()),
+                    Leaf::Punct(it) => Leaf::Punct(*it),
+                    Leaf::Ident(it) => Leaf::Ident(it.as_ref()),
+                }
+            }
+        }
+
+        impl<Symbol: SymbolLike> TokenTree<Symbol> {
+            #[inline]
+            pub fn to_owned(&self) -> TokenTree<OwnedSymbol> {
+                match self {
+                    TokenTree::Leaf(it) => TokenTree::Leaf(it.to_owned()),
+                    TokenTree::Subtree(it) => TokenTree::Subtree(*it),
+                }
+            }
+
+            #[inline]
+            pub fn as_ref(&self) -> TokenTree<SymbolRef<'_>> {
+                match self {
+                    TokenTree::Leaf(it) => TokenTree::Leaf(it.as_ref()),
+                    TokenTree::Subtree(it) => TokenTree::Subtree(*it),
+                }
+            }
+        }
+    }
+
+    impl TokenTree<'_> {
         pub fn first_span(&self) -> Span {
             match self {
                 TokenTree::Leaf(l) => *l.span(),
@@ -59,8 +163,10 @@ mod in_ra {
         }
     }
 
-    impl Leaf {
+    impl<Symbol: SymbolLike> crate::leaf_types::Leaf<Symbol> {
         pub fn span(&self) -> &Span {
+            use crate::leaf_types::*;
+
             match self {
                 Leaf::Literal(it) => &it.span,
                 Leaf::Punct(it) => &it.span,
@@ -68,15 +174,16 @@ mod in_ra {
             }
         }
 
-        pub(crate) fn symbol(&self) -> Option<&Symbol> {
+        pub(crate) fn symbol(&self) -> Option<SymbolRef<'_>> {
+            use crate::leaf_types::*;
+
             match self {
                 Leaf::Literal(Literal { text_and_suffix: symbol, .. })
-                | Leaf::Ident(Ident { sym: symbol, .. }) => Some(symbol),
+                | Leaf::Ident(Ident { sym: symbol, .. }) => Some(symbol.as_ref()),
                 Leaf::Punct(_) => None,
             }
         }
     }
-    impl_from!(Literal, Punct, Ident for Leaf);
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub struct Subtree {
@@ -178,7 +285,7 @@ mod in_ra {
             }
         }
 
-        pub fn iter_flat_tokens(&self) -> impl Iterator<Item = TokenTree> + use<'a> {
+        pub fn iter_flat_tokens(&self) -> impl Iterator<Item = TokenTree<'a>> {
             self.slice.iter().take(self.len)
         }
     }
@@ -313,11 +420,11 @@ mod in_ra {
         }
     }
 
-    impl Ident {
+    impl OwnedIdent {
         pub fn new(text: &str, span: Span) -> Self {
             // let raw_stripped = IdentIsRaw::split_from_symbol(text.as_ref());
             let (kind, text) = IdentKind::split_from_symbol(text);
-            Ident { sym: Symbol::intern(text), span, kind }
+            OwnedIdent { sym: Symbol::intern(text), span, kind }
         }
     }
 
@@ -429,9 +536,9 @@ mod in_ra {
     /// This function takes a token tree, and calls `callback` with each token tree in it.
     /// Then it does what the callback says: keeps the tt or replaces it with a (possibly empty)
     /// tts view.
-    pub fn transform_tt<'b>(
-        tt: &mut TopSubtree,
-        mut callback: impl FnMut(&TokenTree) -> TransformTtAction<'b>,
+    pub fn transform_tt<'tree>(
+        tt: &'tree mut TopSubtree,
+        mut callback: impl FnMut(&TokenTree<'_>) -> TransformTtAction<'tree>,
     ) {
         let mut tt_vec = tt.as_token_trees().iter_flat_tokens().collect::<Vec<_>>();
 

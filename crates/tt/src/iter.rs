@@ -4,7 +4,7 @@
 use std::fmt;
 
 use arrayvec::ArrayVec;
-use intern::sym;
+use intern::sym_ref;
 use span::Span;
 
 use crate::{
@@ -60,7 +60,7 @@ impl<'a> TtIter<'a> {
         }
     }
 
-    pub fn expect_leaf(&mut self) -> Result<Leaf, ()> {
+    pub fn expect_leaf(&mut self) -> Result<Leaf<'a>, ()> {
         match self.next() {
             Some(TtElement::Leaf(it)) => Ok(it),
             _ => Err(()),
@@ -81,25 +81,27 @@ impl<'a> TtIter<'a> {
         }
     }
 
-    pub fn expect_ident(&mut self) -> Result<Ident, ()> {
+    pub fn expect_ident(&mut self) -> Result<Ident<'a>, ()> {
         match self.expect_leaf()? {
-            Leaf::Ident(it) if it.sym != sym::underscore => Ok(it),
+            Leaf::Ident(it) if it.sym != sym_ref::underscore => Ok(it),
             _ => Err(()),
         }
     }
 
-    pub fn expect_ident_or_underscore(&mut self) -> Result<Ident, ()> {
+    pub fn expect_ident_or_underscore(&mut self) -> Result<Ident<'a>, ()> {
         match self.expect_leaf()? {
             Leaf::Ident(it) => Ok(it),
             _ => Err(()),
         }
     }
 
-    pub fn expect_literal(&mut self) -> Result<Leaf, ()> {
+    pub fn expect_literal(&mut self) -> Result<Leaf<'a>, ()> {
         let it = self.expect_leaf()?;
         match &it {
             Leaf::Literal(_) => Ok(it),
-            Leaf::Ident(ident) if ident.sym == sym::true_ || ident.sym == sym::false_ => Ok(it),
+            Leaf::Ident(ident) if ident.sym == sym_ref::true_ || ident.sym == sym_ref::false_ => {
+                Ok(it)
+            }
             _ => Err(()),
         }
     }
@@ -165,7 +167,7 @@ impl<'a> TtIter<'a> {
     }
 
     /// This method won't check for subtrees, so the nth token tree may not be the nth sibling of the current tree.
-    fn peek_two(&self) -> [Option<TokenTree>; 2] {
+    fn peek_two(&self) -> [Option<TokenTree<'a>>; 2] {
         let mut iter = self.inner.iter_flat_tokens();
         [iter.next(), iter.next()]
     }
@@ -220,7 +222,7 @@ impl<'a> TtIter<'a> {
 
 #[derive(Clone)]
 pub enum TtElement<'a> {
-    Leaf(Leaf),
+    Leaf(Leaf<'a>),
     Subtree(Subtree, TtIter<'a>),
 }
 

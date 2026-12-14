@@ -5,7 +5,7 @@
 mod matcher;
 mod transcriber;
 
-use intern::Symbol;
+use intern::SymbolRef;
 use rustc_hash::FxHashMap;
 use span::Span;
 
@@ -112,7 +112,7 @@ pub(crate) fn expand_rules(
 /// many is not a plain `usize`, but a `&[usize]`.
 #[derive(Debug, Default, Clone)]
 struct Bindings<'a> {
-    inner: FxHashMap<Symbol, Binding<'a>>,
+    inner: FxHashMap<SymbolRef<'a>, Binding<'a>>,
 }
 
 #[derive(Debug, Clone)]

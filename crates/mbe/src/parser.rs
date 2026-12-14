@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use arrayvec::ArrayVec;
-use intern::{Symbol, sym};
+use intern::{Symbol, sym, sym_ref};
 use span::{Edition, Span, SyntaxContext};
 use tt::{
     MAX_GLUED_PUNCT_LEN,
@@ -17,20 +17,20 @@ pub(crate) fn parse_rule_style(src: &mut TtIter<'_>) -> Result<MacroCallStyle, P
     // Skip an optional `unsafe`. This is only actually allowed for `attr`
     // rules, but we'll let rustc worry about that.
     if let Some(TtElement::Leaf(tt::Leaf::Ident(ident))) = src.peek()
-        && ident.sym == sym::unsafe_
+        && ident.sym == sym_ref::unsafe_
     {
         src.next().expect("already peeked");
     }
 
     let kind = match src.peek() {
-        Some(TtElement::Leaf(tt::Leaf::Ident(ident))) if ident.sym == sym::attr => {
+        Some(TtElement::Leaf(tt::Leaf::Ident(ident))) if ident.sym == sym_ref::attr => {
             src.next().expect("already peeked");
             // FIXME: Add support for `attr(..)` rules with attribute arguments,
             // which would be inside these parens.
             src.expect_subtree().map_err(|_| ParseError::expected("expected `()`"))?;
             MacroCallStyle::Attr
         }
-        Some(TtElement::Leaf(tt::Leaf::Ident(ident))) if ident.sym == sym::derive => {
+        Some(TtElement::Leaf(tt::Leaf::Ident(ident))) if ident.sym == sym_ref::derive => {
             src.next().expect("already peeked");
             src.expect_subtree().map_err(|_| ParseError::expected("expected `()`"))?;
             MacroCallStyle::Derive
@@ -100,21 +100,21 @@ pub(crate) enum Op {
     Concat { elements: Box<[ConcatMetaVarExprElem]>, span: Span },
     Repeat { tokens: MetaTemplate, kind: RepeatKind, separator: Option<Arc<Separator>> },
     Subtree { tokens: MetaTemplate, delimiter: tt::Delimiter },
-    Literal(tt::Literal),
+    Literal(tt::OwnedLiteral),
     Punct(Box<ArrayVec<tt::Punct, MAX_GLUED_PUNCT_LEN>>),
-    Ident(tt::Ident),
+    Ident(tt::OwnedIdent),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum ConcatMetaVarExprElem {
     /// There is NO preceding dollar sign, which means that this identifier should be interpreted
     /// as a literal.
-    Ident(tt::Ident),
+    Ident(tt::OwnedIdent),
     /// There is a preceding dollar sign, which means that this identifier should be expanded
     /// and interpreted as a variable.
-    Var(tt::Ident),
+    Var(tt::OwnedIdent),
     /// For example, a number or a string.
-    Literal(tt::Literal),
+    Literal(tt::OwnedLiteral),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -154,10 +154,10 @@ pub(crate) enum MetaVarKind {
 
 #[derive(Clone, Debug, Eq)]
 pub(crate) enum Separator {
-    Literal(tt::Literal),
-    Ident(tt::Ident),
+    Literal(tt::OwnedLiteral),
+    Ident(tt::OwnedIdent),
     Puncts(ArrayVec<tt::Punct, MAX_GLUED_PUNCT_LEN>),
-    Lifetime(tt::Punct, tt::Ident),
+    Lifetime(tt::Punct, tt::OwnedIdent),
 }
 
 // Note that when we compare a Separator, we just care about its textual value.
@@ -229,9 +229,9 @@ fn next_op(
                     }
                 },
                 TtElement::Leaf(leaf) => match leaf {
-                    tt::Leaf::Ident(ident) if ident.sym == sym::crate_ => {
+                    tt::Leaf::Ident(ident) if ident.sym == sym_ref::crate_ => {
                         // We simply produce identifier `$crate` here. And it will be resolved when lowering ast to Path.
-                        Op::Ident(tt::Ident {
+                        Op::Ident(tt::OwnedIdent {
                             sym: sym::dollar_crate,
                             span: ident.span,
                             kind: tt::IdentKind::Normal,
@@ -239,13 +239,13 @@ fn next_op(
                     }
                     tt::Leaf::Ident(ident) => {
                         let kind = eat_fragment_kind(edition, src, mode)?;
-                        let name = ident.sym.clone();
+                        let name = ident.sym.to_owned();
                         let id = ident.span;
                         Op::Var { name, kind, id }
                     }
                     tt::Leaf::Literal(lit) if is_boolean_literal(&lit) => {
                         let kind = eat_fragment_kind(edition, src, mode)?;
-                        let name = lit.text_and_suffix.clone();
+                        let name = lit.text_and_suffix.to_owned();
                         let id = lit.span;
                         Op::Var { name, kind, id }
                     }
@@ -270,12 +270,12 @@ fn next_op(
 
         TtElement::Leaf(tt::Leaf::Literal(it)) => {
             src.next().expect("first token already peeked");
-            Op::Literal(it.clone())
+            Op::Literal(it.to_owned())
         }
 
         TtElement::Leaf(tt::Leaf::Ident(it)) => {
             src.next().expect("first token already peeked");
-            Op::Ident(it.clone())
+            Op::Ident(it.to_owned())
         }
 
         TtElement::Leaf(tt::Leaf::Punct(_)) => {
@@ -338,8 +338,8 @@ fn eat_fragment_kind(
     Ok(None)
 }
 
-fn is_boolean_literal(lit: &tt::Literal) -> bool {
-    lit.text_and_suffix == sym::true_ || lit.text_and_suffix == sym::false_
+fn is_boolean_literal(lit: &tt::Literal<'_>) -> bool {
+    lit.text_and_suffix == sym_ref::true_ || lit.text_and_suffix == sym_ref::false_
 }
 
 fn parse_repeat(src: &mut TtIter<'_>) -> Result<(Option<Separator>, RepeatKind), ParseError> {
@@ -356,18 +356,18 @@ fn parse_repeat(src: &mut TtIter<'_>) -> Result<(Option<Separator>, RepeatKind),
         match tt {
             tt::Leaf::Ident(ident) => match separator {
                 Separator::Puncts(puncts) if puncts.is_empty() => {
-                    separator = Separator::Ident(ident.clone());
+                    separator = Separator::Ident(ident.to_owned());
                 }
                 Separator::Puncts(puncts) => match puncts.as_slice() {
                     [tt::Punct { char: '\'', .. }] => {
-                        separator = Separator::Lifetime(puncts[0], ident.clone());
+                        separator = Separator::Lifetime(puncts[0], ident.to_owned());
                     }
                     _ => return Err(ParseError::InvalidRepeat),
                 },
                 _ => return Err(ParseError::InvalidRepeat),
             },
             tt::Leaf::Literal(_) if has_sep => return Err(ParseError::InvalidRepeat),
-            tt::Leaf::Literal(lit) => separator = Separator::Literal(lit.clone()),
+            tt::Leaf::Literal(lit) => separator = Separator::Literal(lit.to_owned()),
             tt::Leaf::Punct(punct) => {
                 let repeat_kind = match punct.char {
                     '*' => RepeatKind::ZeroOrMore,
@@ -397,29 +397,29 @@ fn parse_metavar_expr(src: &mut TtIter<'_>) -> Result<Op, ()> {
     }
 
     let op = match &func.sym {
-        s if sym::ignore == *s => {
+        s if sym_ref::ignore == *s => {
             args_iter.expect_dollar()?;
             let ident = args_iter.expect_ident()?;
-            Op::Ignore { name: ident.sym.clone(), id: ident.span }
+            Op::Ignore { name: ident.sym.to_owned(), id: ident.span }
         }
-        s if sym::index == *s => Op::Index { depth: parse_depth(&mut args_iter)? },
-        s if sym::len == *s => Op::Len { depth: parse_depth(&mut args_iter)? },
-        s if sym::count == *s => {
+        s if sym_ref::index == *s => Op::Index { depth: parse_depth(&mut args_iter)? },
+        s if sym_ref::len == *s => Op::Len { depth: parse_depth(&mut args_iter)? },
+        s if sym_ref::count == *s => {
             args_iter.expect_dollar()?;
             let ident = args_iter.expect_ident()?;
             let depth =
                 if try_eat_comma(&mut args_iter) { parse_depth(&mut args_iter)? } else { 0 };
-            Op::Count { name: ident.sym.clone(), depth }
+            Op::Count { name: ident.sym.to_owned(), depth }
         }
-        s if sym::concat == *s => {
+        s if sym_ref::concat == *s => {
             let mut elements = Vec::new();
             while let Some(next) = args_iter.peek() {
                 let element = if let TtElement::Leaf(tt::Leaf::Literal(lit)) = next {
                     args_iter.next().expect("already peeked");
-                    ConcatMetaVarExprElem::Literal(lit.clone())
+                    ConcatMetaVarExprElem::Literal(lit.to_owned())
                 } else {
                     let is_var = try_eat_dollar(&mut args_iter);
-                    let ident = args_iter.expect_ident_or_underscore()?.clone();
+                    let ident = args_iter.expect_ident_or_underscore()?.to_owned();
 
                     if is_var {
                         ConcatMetaVarExprElem::Var(ident)

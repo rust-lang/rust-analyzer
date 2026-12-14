@@ -3,7 +3,7 @@
 use std::fmt;
 
 use base_db::SourceDatabase;
-use intern::{Symbol, sym};
+use intern::{Symbol, SymbolRef, sym};
 use span::{Edition, SyntaxContext};
 use syntax::utils::is_raw_identifier;
 use syntax::{ast, format_smolstr};
@@ -64,6 +64,13 @@ impl PartialEq<&Symbol> for Name {
     }
 }
 
+impl PartialEq<SymbolRef<'_>> for Name {
+    #[inline]
+    fn eq(&self, sym: &SymbolRef<'_>) -> bool {
+        self.symbol == *sym
+    }
+}
+
 impl PartialEq<Name> for Symbol {
     #[inline]
     fn eq(&self, name: &Name) -> bool {
@@ -75,6 +82,13 @@ impl PartialEq<Name> for &Symbol {
     #[inline]
     fn eq(&self, name: &Name) -> bool {
         **self == name.symbol
+    }
+}
+
+impl PartialEq<Name> for SymbolRef<'_> {
+    #[inline]
+    fn eq(&self, name: &Name) -> bool {
+        *self == name.symbol
     }
 }
 
@@ -268,7 +282,7 @@ impl AsName for ast::NameOrNameRef {
     }
 }
 
-impl AsName for tt::Ident {
+impl AsName for tt::Ident<'_> {
     fn as_name(&self) -> Name {
         Name::new_root(self.sym.as_str())
     }
