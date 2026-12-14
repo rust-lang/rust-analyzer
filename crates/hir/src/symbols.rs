@@ -291,7 +291,7 @@ impl<'a> SymbolCollector<'a> {
             };
             this.symbols.insert(FileSymbol {
                 name: name.symbol().clone(),
-                def: def.into(),
+                def: (def, module_id.krate(this.db)).into(),
                 container_name: this.current_container_name.clone(),
                 loc: dec_loc,
                 is_alias: false,
@@ -332,7 +332,7 @@ impl<'a> SymbolCollector<'a> {
                 };
                 this.symbols.insert(FileSymbol {
                     name: name.symbol().clone(),
-                    def: def.into(),
+                    def: (def, module_id.krate(this.db)).into(),
                     container_name: this.current_container_name.clone(),
                     loc: dec_loc,
                     is_alias: false,
@@ -485,14 +485,15 @@ impl<'a> SymbolCollector<'a> {
         trait_do_not_complete: Option<Complete>,
     ) -> Complete
     where
-        L: Lookup + Into<ModuleDefId>,
+        L: Lookup + HasCrate + Into<ModuleDefId>,
         <L as Lookup>::Data: HasSource,
         <<L as Lookup>::Data as HasSource>::Value: HasName,
     {
         let loc = id.lookup(self.db);
         let source = loc.source(self.db);
         let Some(name_node) = source.value.name() else { return Complete::Yes };
-        let def = ModuleDef::from(id.into());
+        let krate = id.krate(self.db).id;
+        let def = ModuleDef::from((id.into(), krate));
         let loc = DeclarationLocation {
             hir_file_id: source.file_id,
             ptr: SyntaxNodePtr::new(source.value.syntax()),

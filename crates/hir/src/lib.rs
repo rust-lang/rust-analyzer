@@ -234,7 +234,7 @@ use {
 /// root module.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Crate {
-    pub(crate) id: base_db::Crate,
+    pub id: base_db::Crate,
 }
 
 #[derive(Debug)]
@@ -330,8 +330,8 @@ impl Crate {
     ) -> impl Iterator<Item = (Either<ModuleDef, Macro>, Complete)> {
         let _p = tracing::info_span!("query_external_importables").entered();
         import_map::search_dependencies(db, self.into(), &query).into_iter().map(
-            |(item, do_not_complete)| {
-                let item = match ItemInNs::from(item) {
+            move |(item, do_not_complete)| {
+                let item = match ItemInNs::from((item, self.id)) {
                     ItemInNs::Types(mod_id) | ItemInNs::Values(mod_id) => Either::Left(mod_id),
                     ItemInNs::Macros(mac_id) => Either::Right(mac_id),
                 };
@@ -690,7 +690,9 @@ impl Module {
                 }
             })
             .flat_map(|(name, def)| {
-                ScopeDef::all_items(def).into_iter().map(move |item| (name.clone(), item))
+                ScopeDef::all_items(def, self.id.krate(db))
+                    .into_iter()
+                    .map(move |item| (name.clone(), item))
             })
             .collect()
     }
@@ -700,11 +702,10 @@ impl Module {
         db: &dyn HirDatabase,
         segments: impl IntoIterator<Item = Name>,
     ) -> Option<impl Iterator<Item = ItemInNs>> {
-        let items = self
-            .id
-            .resolver(db)
+        let resolver = self.id.resolver(db);
+        let items = resolver
             .resolve_module_path_in_items(db, &ModPath::from_segments(PathKind::Plain, segments));
-        Some(items.iter_items().map(|(item, _)| item.into()))
+        Some(items.iter_items().map(move |(item, _)| (item, resolver.krate()).into()))
     }
 
     /// Fills `acc` with the module's diagnostics.
@@ -722,7 +723,7 @@ impl Module {
         let scope = &def_map[self.id].scope;
         scope
             .declarations()
-            .map(ModuleDef::from)
+            .map(|def| ModuleDef::from((def, self.id.krate(db))))
             .chain(scope.unnamed_consts().map(|id| ModuleDef::Const(Const::from(id))))
             .collect()
     }
@@ -2426,27 +2427,29 @@ impl StaticLifetime {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct BuiltinType {
     pub(crate) inner: hir_def::builtin_type::BuiltinType,
+    pub(crate) krate: Crate,
 }
 
 impl BuiltinType {
     // Constructors are added on demand, feel free to add more.
-    pub fn str() -> BuiltinType {
-        BuiltinType { inner: hir_def::builtin_type::BuiltinType::Str }
+    pub fn str(krate: Crate) -> BuiltinType {
+        BuiltinType { inner: hir_def::builtin_type::BuiltinType::Str, krate }
     }
 
-    pub fn i32() -> BuiltinType {
+    pub fn i32(krate: Crate) -> BuiltinType {
         BuiltinType {
             inner: hir_def::builtin_type::BuiltinType::Int(hir_ide::primitive::BuiltinInt::I32),
+            krate,
         }
     }
 
-    pub fn bool() -> BuiltinType {
-        BuiltinType { inner: hir_def::builtin_type::BuiltinType::Bool }
+    pub fn bool(krate: Crate) -> BuiltinType {
+        BuiltinType { inner: hir_def::builtin_type::BuiltinType::Bool, krate }
     }
 
-    pub fn ty<'db>(self, db: &'db dyn HirDatabase, krate: Crate) -> Type<'db> {
+    pub fn ty<'db>(self, db: &'db dyn HirDatabase) -> Type<'db> {
         let interner = DbInterner::new_no_crate(db);
-        Type::no_params(krate.id, Ty::from_builtin_type(interner, self.inner))
+        Type::no_params(self.krate.id, Ty::from_builtin_type(interner, self.inner))
     }
 
     pub fn name(self) -> Name {
@@ -5665,8 +5668,9 @@ impl<'db> Type<'db> {
         Some((adt.into(), args))
     }
 
-    pub fn as_builtin(&self) -> Option<BuiltinType> {
-        self.ty.skip_binder().as_builtin().map(|inner| BuiltinType { inner })
+    pub fn as_builtin(&self, db: &dyn HirDatabase) -> Option<BuiltinType> {
+        let krate = self.krate(db).into();
+        self.ty.skip_binder().as_builtin().map(|inner| BuiltinType { inner, krate })
     }
 
     pub fn as_dyn_trait(&self) -> Option<Trait> {
@@ -6092,21 +6096,21 @@ pub enum ScopeDef<'db> {
 }
 
 impl ScopeDef<'_> {
-    pub fn all_items(def: PerNs) -> ArrayVec<Self, 3> {
+    pub fn all_items(def: PerNs, krate: base_db::Crate) -> ArrayVec<Self, 3> {
         let mut items = ArrayVec::new();
 
         match (def.take_types(), def.take_values()) {
-            (Some(m1), None) => items.push(ScopeDef::ModuleDef(m1.into())),
-            (None, Some(m2)) => items.push(ScopeDef::ModuleDef(m2.into())),
+            (Some(m1), None) => items.push(ScopeDef::ModuleDef((m1, krate).into())),
+            (None, Some(m2)) => items.push(ScopeDef::ModuleDef((m2, krate).into())),
             (Some(m1), Some(m2)) => {
                 // Some items, like unit structs and enum variants, are
                 // returned as both a type and a value. Here we want
                 // to de-duplicate them.
                 if m1 != m2 {
-                    items.push(ScopeDef::ModuleDef(m1.into()));
-                    items.push(ScopeDef::ModuleDef(m2.into()));
+                    items.push(ScopeDef::ModuleDef((m1, krate).into()));
+                    items.push(ScopeDef::ModuleDef((m2, krate).into()));
                 } else {
-                    items.push(ScopeDef::ModuleDef(m1.into()));
+                    items.push(ScopeDef::ModuleDef((m1, krate).into()));
                 }
             }
             (None, None) => {}
@@ -6591,7 +6595,7 @@ pub fn resolve_absolute_path<'a, I: Iterator<Item = Symbol> + Clone + 'a>(
                     }
                     let (_, item_name) = segments.next()?;
                     let res = module.scope.get(&Name::new_symbol_root(item_name));
-                    Some(res.iter_items().map(|(item, _)| item.into()))
+                    Some(res.iter_items().map(move |(item, _)| (item, krate).into()))
                 })
                 .collect::<Vec<_>>()
         })

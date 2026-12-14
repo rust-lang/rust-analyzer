@@ -96,7 +96,7 @@ pub(crate) fn view_memory_layout(
     let ty = match def {
         Definition::Adt(it) => it.ty(db),
         Definition::TypeAlias(it) => it.ty(db),
-        Definition::BuiltinType(it) => it.ty(db, krate),
+        Definition::BuiltinType(it) => it.ty(db),
         Definition::SelfType(it) => it.self_ty(db),
         Definition::Local(it) => it.ty(db),
         Definition::Field(it) => it.ty(db),

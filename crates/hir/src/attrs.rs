@@ -365,7 +365,7 @@ fn resolve_doc_path_on_(
                 ItemInNs::Macros(it) => ModuleDefId::MacroId(it),
             }),
         };
-        Some(DocLinkDef::ModuleDef(def?.into()))
+        Some(DocLinkDef::ModuleDef((def?, resolver.krate()).into()))
     }
 }
 
@@ -436,7 +436,7 @@ fn resolve_assoc_or_field(
             }
             alias.ty(db)
         }
-        TypeNs::BuiltinType(id) => BuiltinType::from(id).ty(db, resolver.krate().into()),
+        TypeNs::BuiltinType(id) => BuiltinType::from((id, resolver.krate())).ty(db),
         TypeNs::TraitId(id) => return handle_trait(id),
         TypeNs::ModuleId(_) => {
             return None;

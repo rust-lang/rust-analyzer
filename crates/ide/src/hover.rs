@@ -485,7 +485,7 @@ pub(crate) fn hover_for_definition(
         Definition::Const(it) => Some(it.ty(db)),
         Definition::Static(it) => Some(it.ty(db)),
         Definition::TypeAlias(it) => Some(it.ty(db)),
-        Definition::BuiltinType(it) => famous_defs.as_ref().map(|fd| it.ty(db, fd.1)),
+        Definition::BuiltinType(it) => Some(it.ty(db)),
         _ => None,
     };
     let notable_traits = def_ty.map(|ty| notable_traits(db, &ty)).unwrap_or_default();

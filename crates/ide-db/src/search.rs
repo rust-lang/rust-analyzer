@@ -969,7 +969,7 @@ impl<'a, 'db> FindUsages<'a, 'db> {
                     self.include_self_kw_refs.as_ref().and_then(|ty| {
                         ty.as_adt()
                             .map(|adt| adt.name(self.sema.db))
-                            .or_else(|| ty.as_builtin().map(|builtin| builtin.name()))
+                            .or_else(|| ty.as_builtin(self.sema.db).map(|builtin| builtin.name()))
                     })
                 };
                 // We need to search without the `r#`, hence `as_str` access.
@@ -1384,7 +1384,7 @@ fn def_to_ty<'db>(
     match def {
         Definition::Adt(adt) => Some(adt.ty(sema.db)),
         Definition::TypeAlias(it) => Some(it.ty(sema.db)),
-        Definition::BuiltinType(it) => Some(it.ty(sema.db, def.krate(sema.db)?)),
+        Definition::BuiltinType(it) => Some(it.ty(sema.db)),
         Definition::SelfType(it) => Some(it.self_ty(sema.db)),
         _ => None,
     }

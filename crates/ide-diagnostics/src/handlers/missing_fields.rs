@@ -222,7 +222,7 @@ fn get_default_constructor(
     d: &hir::MissingFields,
     ty: &Type<'_>,
 ) -> Option<ast::Expr> {
-    if let Some(builtin_ty) = ty.as_builtin() {
+    if let Some(builtin_ty) = ty.as_builtin(ctx.db()) {
         if builtin_ty.is_int() || builtin_ty.is_uint() {
             return Some(make::ext::zero_number());
         }

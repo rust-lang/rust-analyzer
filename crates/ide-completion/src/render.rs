@@ -515,9 +515,7 @@ fn render_resolution_path<'db>(
         ) => (),
         ScopeDef::ModuleDef(ModuleDef::Const(konst)) => set_item_relevance(konst.ty(db)),
         ScopeDef::ModuleDef(ModuleDef::Static(stat)) => set_item_relevance(stat.ty(db)),
-        ScopeDef::ModuleDef(ModuleDef::BuiltinType(bt)) => {
-            set_item_relevance(bt.ty(db, module.krate(db)))
-        }
+        ScopeDef::ModuleDef(ModuleDef::BuiltinType(bt)) => set_item_relevance(bt.ty(db)),
         ScopeDef::ModuleDef(ModuleDef::TypeAlias(ta)) => set_item_relevance(ta.ty(db)),
         ScopeDef::ImplSelfType(imp) => set_item_relevance(imp.self_ty(db)),
         ScopeDef::GenericParam(_)
