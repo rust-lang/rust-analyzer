@@ -74,19 +74,42 @@ macro_rules! define_symbols {
         )*
 
         // The strings should be in `static`s so that symbol equality holds.
-        $(
-            pub const $name: Symbol = {
-                static SYMBOL_STR: &str = stringify!($name);
-                Symbol { repr: TaggedArcPtr::non_arc(&SYMBOL_STR) }
-            };
-        )*
-        $(
-            pub const $alias: Symbol = {
-                static SYMBOL_STR: &str = $value;
-                Symbol { repr: TaggedArcPtr::non_arc(&SYMBOL_STR) }
-            };
-        )*
+        mod strings {
+            $(
+                pub(super) static $name: &str = stringify!($name);
+            )*
+            $(
+                pub(super) static $alias: &str = $value;
+            )*
+        }
 
+        pub mod borrowed {
+            use crate::SymbolRef;
+            use super::strings;
+
+            $(
+                pub const $name: SymbolRef<'_> = SymbolRef::static_symbol(&strings::$name);
+            )*
+            $(
+                pub const $alias: SymbolRef<'_> = SymbolRef::static_symbol(&strings::$alias);
+            )*
+        }
+
+        pub mod owned {
+            use crate::Symbol;
+            use super::borrowed;
+
+            $(
+                pub const $name: Symbol = Symbol::from_static_ref(borrowed::$name);
+            )*
+            $(
+                pub const $alias: Symbol = Symbol::from_static_ref(borrowed::$alias);
+            )*
+
+            $(
+                pub use super::$list_type_name;
+            )*
+        }
 
         pub(super) fn prefill() -> DashMap<Symbol, (), BuildHasherDefault<FxHasher>> {
             let mut dashmap_ = <DashMap<Symbol, (), BuildHasherDefault<FxHasher>>>::with_hasher(BuildHasherDefault::default());
@@ -106,13 +129,13 @@ macro_rules! define_symbols {
                     let s = stringify!($name);
                     let hash_ = hash_one(s);
                     let shard_idx_ = dashmap_.determine_shard(hash_ as usize);
-                    dashmap_.shards_mut()[shard_idx_].get_mut().insert(hash_, ($name, SharedValue::new(())), |(x, _)| hash_one(x.as_str()));
+                    dashmap_.shards_mut()[shard_idx_].get_mut().insert(hash_, (owned::$name, SharedValue::new(())), |(x, _)| hash_one(x.as_str()));
                 )*
                 $(
                     let s = $value;
                     let hash_ = hash_one(s);
                     let shard_idx_ = dashmap_.determine_shard(hash_ as usize);
-                    dashmap_.shards_mut()[shard_idx_].get_mut().insert(hash_, ($alias, SharedValue::new(())), |(x, _)| hash_one(x.as_str()));
+                    dashmap_.shards_mut()[shard_idx_].get_mut().insert(hash_, (owned::$alias, SharedValue::new(())), |(x, _)| hash_one(x.as_str()));
                 )*
             }
             dashmap_

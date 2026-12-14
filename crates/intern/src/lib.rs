@@ -12,4 +12,7 @@ pub use self::intern::{InternStorage, Internable, Interned, InternedRef, impl_in
 pub use self::intern_slice::{
     InternSliceStorage, InternedSlice, InternedSliceRef, SliceInternable, impl_slice_internable,
 };
-pub use self::symbol::{Symbol, symbols as sym};
+pub use self::symbol::{
+    Symbol, SymbolLike, SymbolRef,
+    symbols::{borrowed as sym_ref, owned as sym},
+};
