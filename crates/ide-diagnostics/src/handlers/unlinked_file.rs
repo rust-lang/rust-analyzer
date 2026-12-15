@@ -86,8 +86,8 @@ fn fixes(
     let file_id = editioned_file_id.file_id(db);
     let edition = editioned_file_id.edition(db);
 
-    let source_root = ctx.sema.db.file_source_root(file_id).source_root_id(db);
-    let source_root = ctx.sema.db.source_root(source_root).source_root(db);
+    let source_root = db.file_source_root(file_id).source_root_id(db);
+    let source_root = db.source_root(source_root).source_root(db);
 
     let our_path = source_root.path_for_file(&file_id)?;
     let parent = our_path.parent()?;
@@ -106,12 +106,11 @@ fn fixes(
     let relevant_crates = base_db::relevant_crates(db, file_id);
     'crates: for &krate in relevant_crates {
         // FIXME: This shouldnt need to access the crate def map directly
-        let crate_def_map = crate_def_map(ctx.sema.db, krate);
+        let crate_def_map = crate_def_map(db, krate);
 
         let root_module = &crate_def_map[crate_def_map.root_module_id()];
         let Some(root_file_id) = root_module.origin.file_id() else { continue };
-        let Some(crate_root_path) = source_root.path_for_file(&root_file_id.file_id(ctx.sema.db))
-        else {
+        let Some(crate_root_path) = source_root.path_for_file(&root_file_id.file_id(db)) else {
             continue;
         };
         let Some(rel) = parent.strip_prefix(&crate_root_path.parent()?) else { continue };
@@ -134,11 +133,10 @@ fn fixes(
             }
         }
 
-        let InFile { file_id: parent_file_id, value: source } =
-            current.definition_source(ctx.sema.db);
+        let InFile { file_id: parent_file_id, value: source } = current.definition_source(db);
         let parent_file_id = parent_file_id.file_id()?;
         return make_fixes(
-            parent_file_id.file_id(ctx.sema.db),
+            parent_file_id.file_id(db),
             source,
             edition,
             &module_name,
@@ -162,9 +160,9 @@ fn fixes(
     stack.pop();
     let relevant_crates = base_db::relevant_crates(db, parent_id);
     'crates: for &krate in relevant_crates.iter() {
-        let crate_def_map = crate_def_map(ctx.sema.db, krate);
+        let crate_def_map = crate_def_map(db, krate);
         let Some((_, module)) = crate_def_map.modules().find(|(_, module)| {
-            module.origin.file_id().map(|file_id| file_id.file_id(ctx.sema.db)) == Some(parent_id)
+            module.origin.file_id().map(|file_id| file_id.file_id(db)) == Some(parent_id)
                 && !module.origin.is_inline()
         }) else {
             continue;
@@ -173,7 +171,7 @@ fn fixes(
         if stack.is_empty() {
             return make_fixes(
                 parent_id,
-                module.definition_source(ctx.sema.db).value,
+                module.definition_source(db).value,
                 edition,
                 &module_name,
                 trigger_range,
@@ -193,11 +191,10 @@ fn fixes(
                     continue 'crates;
                 }
             }
-            let InFile { file_id: parent_file_id, value: source } =
-                current.definition_source(ctx.sema.db);
+            let InFile { file_id: parent_file_id, value: source } = current.definition_source(db);
             let parent_file_id = parent_file_id.file_id()?;
             return make_fixes(
-                parent_file_id.file_id(ctx.sema.db),
+                parent_file_id.file_id(db),
                 source,
                 edition,
                 &module_name,

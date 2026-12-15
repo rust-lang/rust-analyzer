@@ -60,7 +60,7 @@ fn render(
     let (call, escaped_call) = match &func_kind {
         FuncKind::Method(_, Some(receiver)) => (
             format_smolstr!("{}.{}", receiver, name.as_str()),
-            format_smolstr!("{}.{}", receiver, name.display(ctx.db(), completion.edition)),
+            format_smolstr!("{}.{}", receiver, name.display(db, completion.edition)),
         ),
         _ => (name.as_str().to_smolstr(), name.display(db, completion.edition).to_smolstr()),
     };
