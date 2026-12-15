@@ -185,7 +185,7 @@ export type ViewItemTreeParams = { textDocument: lc.TextDocumentIdentifier };
 export const joinLines = new lc.RequestType<JoinLinesParams, lc.TextEdit[], void>(
     "experimental/joinLines",
 );
-export const matchingBrace = new lc.RequestType<MatchingBraceParams, lc.Position[], void>(
+export const matchingBrace = new lc.RequestType<MatchingBraceParams, lc.Position[][], void>(
     "experimental/matchingBrace",
 );
 export const moveItem = new lc.RequestType<MoveItemParams, lc.TextEdit[], void>(
