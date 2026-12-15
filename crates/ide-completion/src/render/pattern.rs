@@ -32,7 +32,7 @@ pub(crate) fn render_struct_pat(
 
     let name = local_name.unwrap_or_else(|| strukt.name(ctx.db()));
     let (name, escaped_name) =
-        (name.as_str(), name.display(ctx.db(), ctx.completion.edition).to_smolstr());
+        (name.as_str(ctx.db()), name.display(ctx.db(), ctx.completion.edition).to_smolstr());
     let kind = strukt.kind(ctx.db());
     let label = format_literal_label(name, kind, ctx.snippet_cap());
     let lookup = format_literal_lookup(name, kind);

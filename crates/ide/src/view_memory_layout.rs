@@ -64,7 +64,7 @@ enum FieldOrTupleIdx {
 impl FieldOrTupleIdx {
     fn name(&self, db: &RootDatabase) -> String {
         match *self {
-            FieldOrTupleIdx::Field(f) => f.name(db).as_str().to_owned(),
+            FieldOrTupleIdx::Field(f) => f.name(db).as_str(db).to_owned(),
             FieldOrTupleIdx::TupleIdx(i) => format!(".{i}"),
         }
     }
@@ -185,7 +185,7 @@ pub(crate) fn view_memory_layout(
                 | Definition::SelfType(_) => "[ROOT]".to_owned(),
 
                 // def is an item
-                def => def.name(db).map(|n| n.as_str().to_owned()).unwrap_or("[ROOT]".to_owned()),
+                def => def.name(db).map(|n| n.as_str(db).to_owned()).unwrap_or("[ROOT]".to_owned()),
             };
 
             let typename = ty.display(db, display_target).to_string();

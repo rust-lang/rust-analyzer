@@ -17,7 +17,7 @@ impl<'db> IrPrint<ty::AliasTy<Self>> for DbInterner<'db> {
         crate::with_attached_db(|db| match t.kind.def_id() {
             SolverDefId::TypeAliasId(id) => fmt.write_str(&format!(
                 "AliasTy({:?}[{:?}])",
-                TypeAliasSignature::of(db, id).name.as_str(),
+                TypeAliasSignature::of(db, id).name.as_str(db),
                 t.args
             )),
             SolverDefId::InternedOpaqueTyId(id) => {
@@ -37,7 +37,7 @@ impl<'db> IrPrint<ty::AliasTerm<Self>> for DbInterner<'db> {
         crate::with_attached_db(|db| match t.def_id() {
             SolverDefId::TypeAliasId(id) => fmt.write_str(&format!(
                 "AliasTerm({:?}[{:?}])",
-                TypeAliasSignature::of(db, id).name.as_str(),
+                TypeAliasSignature::of(db, id).name.as_str(db),
                 t.args
             )),
             SolverDefId::InternedOpaqueTyId(id) => {
@@ -61,13 +61,13 @@ impl<'db> IrPrint<ty::TraitRef<Self>> for DbInterner<'db> {
                 fmt.write_str(&format!(
                     "{:?}: {}",
                     self_ty,
-                    TraitSignature::of(db, trait_).name.as_str()
+                    TraitSignature::of(db, trait_).name.as_str(db)
                 ))
             } else {
                 fmt.write_str(&format!(
                     "{:?}: {}<{:?}>",
                     self_ty,
-                    TraitSignature::of(db, trait_).name.as_str(),
+                    TraitSignature::of(db, trait_).name.as_str(db),
                     trait_args
                 ))
             }
@@ -124,7 +124,7 @@ impl<'db> IrPrint<ty::ExistentialTraitRef<Self>> for DbInterner<'db> {
             let trait_ = t.def_id.0;
             fmt.write_str(&format!(
                 "ExistentialTraitRef({:?}[{:?}])",
-                TraitSignature::of(db, trait_).name.as_str(),
+                TraitSignature::of(db, trait_).name.as_str(db),
                 t.args
             ))
         })
@@ -149,7 +149,7 @@ impl<'db> IrPrint<ty::ExistentialProjection<Self>> for DbInterner<'db> {
             };
             fmt.write_str(&format!(
                 "ExistentialProjection(({:?}[{:?}]) -> {:?})",
-                TypeAliasSignature::of(db, id).name.as_str(),
+                TypeAliasSignature::of(db, id).name.as_str(db),
                 t.args,
                 t.term
             ))
@@ -175,7 +175,7 @@ impl<'db> IrPrint<ty::ProjectionPredicate<Self>> for DbInterner<'db> {
             };
             fmt.write_str(&format!(
                 "ProjectionPredicate(({:?}[{:?}]) -> {:?})",
-                TypeAliasSignature::of(db, id).name.as_str(),
+                TypeAliasSignature::of(db, id).name.as_str(db),
                 t.projection_term.args,
                 t.term
             ))

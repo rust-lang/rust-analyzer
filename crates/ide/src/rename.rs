@@ -216,7 +216,7 @@ pub(crate) fn rename(
                     return rename_to_self(&sema, local);
                 }
             }
-            def.rename(&sema, new_name.as_str(), rename_def, &config.ide_db_config())
+            def.rename(&sema, new_name.as_str(sema.db), rename_def, &config.ide_db_config())
         })),
     };
 
@@ -361,7 +361,7 @@ fn find_definitions<'db>(
                         .and_then(|def| {
                             // if the name differs from the definitions name it has to be an alias
                             if def
-                                .name(sema.db).is_some_and(|it| it.as_str() != name_ref.text().trim_start_matches("r#"))
+                                .name(sema.db).is_some_and(|it| it.as_str(sema.db) != name_ref.text().trim_start_matches("r#"))
                             {
                                 Err(format_err!("Renaming aliases is currently unsupported"))
                             } else {
@@ -388,11 +388,11 @@ fn find_definitions<'db>(
                 let n = def.name(sema.db)?;
                 if n == original_ident {
                     Some((range, kind, def, new_name.clone(), RenameDefinition::Yes))
-                } else if let Some(suffix) =  n.as_str().strip_prefix(original_ident.as_str()) {
-                    Some((range, kind, def, Name::new_root(&format!("{}{suffix}", new_name.as_str())), RenameDefinition::No))
+                } else if let Some(suffix) =  n.as_str(sema.db).strip_prefix(original_ident.as_str(sema.db)) {
+                    Some((range, kind, def, Name::new_root(&format!("{}{suffix}", new_name.as_str(sema.db))), RenameDefinition::No))
                 } else {
-                     n.as_str().strip_suffix(original_ident.as_str().trim_start_matches('\''))
-                        .map(|prefix| (range, kind, def, Name::new_root(&format!("{prefix}{}", new_name.as_str())), RenameDefinition::No))
+                     n.as_str(sema.db).strip_suffix(original_ident.as_str(sema.db).trim_start_matches('\''))
+                        .map(|prefix| (range, kind, def, Name::new_root(&format!("{prefix}{}", new_name.as_str(sema.db))), RenameDefinition::No))
                 }
             })
         });

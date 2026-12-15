@@ -820,7 +820,7 @@ impl<'db> NameRefClass<'db> {
                                 hir::AssocItem::TypeAlias(it) => Some(it),
                                 _ => None,
                             })
-                            .find(|alias| alias.name(sema.db).as_str() == name_ref.text().trim_start_matches("r#"))
+                            .find(|alias| alias.name(sema.db).as_str(sema.db) == name_ref.text().trim_start_matches("r#"))
                         {
                             // No substitution, this can only occur in type position.
                             return Some(NameRefClass::Definition(Definition::TypeAlias(ty), None));

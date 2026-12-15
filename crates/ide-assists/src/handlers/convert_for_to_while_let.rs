@@ -55,7 +55,7 @@ pub(crate) fn convert_for_loop_to_while_let(
                 (iterable, None)
             } else if let Some((expr, method)) = is_ref_and_impls_iter_method(&ctx.sema, &iterable)
             {
-                (expr, Some(make.name_ref(method.as_str())))
+                (expr, Some(make.name_ref(method.as_str(ctx.db()))))
             } else if let ast::Expr::RefExpr(_) = iterable {
                 (make.expr_paren(iterable).into(), Some(make.name_ref("into_iter")))
             } else {

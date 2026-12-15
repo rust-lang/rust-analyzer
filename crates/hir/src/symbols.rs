@@ -190,7 +190,7 @@ impl<'a> SymbolCollector<'a> {
         tracing::info!(?work, "SymbolCollector::do_work");
         self.db.unwind_if_revision_cancelled();
 
-        let parent_name = work.parent.map(|name| Symbol::intern(name.as_str()));
+        let parent_name = work.parent.map(|name| Symbol::intern(name.as_str(self.db)));
         self.with_container_name(parent_name, |s| s.collect_from_module(work.module_id));
     }
 
@@ -212,7 +212,8 @@ impl<'a> SymbolCollector<'a> {
                 }
                 ModuleDefId::AdtId(AdtId::EnumId(id)) => {
                     this.push_decl(id, name, false, None);
-                    let enum_name = Symbol::intern(EnumSignature::of(this.db, id).name.as_str());
+                    let enum_name =
+                        Symbol::intern(EnumSignature::of(this.db, id).name.as_str(self.db));
                     this.with_container_name(Some(enum_name), |this| {
                         let variants = id.enum_variants(this.db);
                         for (variant_name, (variant_id, _)) in &variants.variants {
@@ -447,7 +448,7 @@ impl<'a> SymbolCollector<'a> {
 
     fn collect_from_trait(&mut self, trait_id: TraitId, trait_do_not_complete: Complete) {
         let trait_data = TraitSignature::of(self.db, trait_id);
-        self.with_container_name(Some(Symbol::intern(trait_data.name.as_str())), |s| {
+        self.with_container_name(Some(Symbol::intern(trait_data.name.as_str(self.db))), |s| {
             for &(ref name, assoc_item_id) in &trait_id.trait_items(self.db).items {
                 s.push_assoc_item(assoc_item_id, name, Some(trait_do_not_complete));
             }

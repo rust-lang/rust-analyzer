@@ -33,7 +33,7 @@ pub(super) fn hints(
         hir::CallableKind::Function(function) => Some(function.name(sema.db)),
         _ => None,
     };
-    let function_name = function_name.as_ref().map(|it| it.as_str());
+    let function_name = function_name.as_ref().map(|it| it.as_str(sema.db));
     let hints = callable
         .params(sema.db)
         .into_iter()
@@ -53,7 +53,7 @@ pub(super) fn hints(
                 sema,
                 unary_function,
                 function_name,
-                param_name.as_str(),
+                param_name.as_str(sema.db),
                 arg,
             )
         })
@@ -102,7 +102,11 @@ pub(super) fn hints(
             && let Some(param_name) = next_param.name(sema.db)
         {
             // Apply heuristics to hide obvious parameter hints
-            if should_hide_missing_param_hint(unary_function, function_name, param_name.as_str()) {
+            if should_hide_missing_param_hint(
+                unary_function,
+                function_name,
+                param_name.as_str(sema.db),
+            ) {
                 return Some(());
             }
 

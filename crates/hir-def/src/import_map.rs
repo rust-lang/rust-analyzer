@@ -93,7 +93,7 @@ impl ImportMap {
             .flat_map(|(&item, (info, _))| {
                 info.iter()
                     .enumerate()
-                    .map(move |(idx, info)| (item, info.name.as_str(), idx as u32))
+                    .map(move |(idx, info)| (item, info.name.as_str(db), idx as u32))
             })
             .collect();
         importables.sort_by(|(_, l_info, _), (_, r_info, _)| {
@@ -493,7 +493,7 @@ pub fn search_dependencies(
 }
 
 fn search_maps(
-    _db: &dyn SourceDatabase,
+    db: &dyn SourceDatabase,
     import_maps: &[&ImportMap],
     mut stream: fst::map::Union<'_>,
     query: &Query,
@@ -516,7 +516,11 @@ fn search_maps(
                         .then(|| (item, &import_infos[info_idx as usize]))
                 })
                 .filter(|&(_, info)| {
-                    query.search_mode.check(&query.query, query.case_sensitive, info.name.as_str())
+                    query.search_mode.check(
+                        &query.query,
+                        query.case_sensitive,
+                        info.name.as_str(db),
+                    )
                 })
                 .map(|(item, import_info)| (item, import_info.complete));
             res.extend(iter);

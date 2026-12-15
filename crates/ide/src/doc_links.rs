@@ -487,7 +487,7 @@ fn rewrite_url_link(db: &RootDatabase, def: Definition<'_>, target: &str) -> Opt
 fn mod_path_of_def(db: &RootDatabase, def: Definition<'_>) -> Option<String> {
     def.canonical_module_path(db).map(|it| {
         let mut path = String::new();
-        it.flat_map(|it| it.name(db)).for_each(|name| format_to!(path, "{}/", name.as_str()));
+        it.flat_map(|it| it.name(db)).for_each(|name| format_to!(path, "{}/", name.as_str(db)));
         path
     })
 }
@@ -661,10 +661,10 @@ fn filename_and_frag_for_def<'db>(
     let res = match def {
         Definition::Adt(adt) => match adt {
             Adt::Struct(s) => {
-                format!("struct.{}.html", s.name(db).as_str())
+                format!("struct.{}.html", s.name(db).as_str(db))
             }
-            Adt::Enum(e) => format!("enum.{}.html", e.name(db).as_str()),
-            Adt::Union(u) => format!("union.{}.html", u.name(db).as_str()),
+            Adt::Enum(e) => format!("enum.{}.html", e.name(db).as_str(db)),
+            Adt::Union(u) => format!("union.{}.html", u.name(db).as_str(db)),
         },
         Definition::Crate(_) => String::from("index.html"),
         Definition::Module(m) => match m.name(db) {
@@ -673,33 +673,33 @@ fn filename_and_frag_for_def<'db>(
                 Some(kw) => {
                     format!("keyword.{kw}.html")
                 }
-                None => format!("{}/index.html", name.as_str()),
+                None => format!("{}/index.html", name.as_str(db)),
             },
             None => String::from("index.html"),
         },
         Definition::Trait(t) => {
             // FIXME(trait-alias): url should be traitalias. for aliases
-            format!("trait.{}.html", t.name(db).as_str())
+            format!("trait.{}.html", t.name(db).as_str(db))
         }
         Definition::TypeAlias(t) => {
-            format!("type.{}.html", t.name(db).as_str())
+            format!("type.{}.html", t.name(db).as_str(db))
         }
         Definition::BuiltinType(t) => {
-            format!("primitive.{}.html", t.name().as_str())
+            format!("primitive.{}.html", t.name().as_str(db))
         }
         Definition::Function(f) => {
-            format!("fn.{}.html", f.name(db).as_str())
+            format!("fn.{}.html", f.name(db).as_str(db))
         }
         Definition::EnumVariant(ev) => {
             let def = Definition::Adt(ev.parent_enum(db).into());
             let (_, file, _) = filename_and_frag_for_def(db, def)?;
-            return Some((def, file, Some(format!("variant.{}", ev.name(db).as_str()))));
+            return Some((def, file, Some(format!("variant.{}", ev.name(db).as_str(db)))));
         }
         Definition::Const(c) => {
-            format!("constant.{}.html", c.name(db)?.as_str())
+            format!("constant.{}.html", c.name(db)?.as_str(db))
         }
         Definition::Static(s) => {
-            format!("static.{}.html", s.name(db).as_str())
+            format!("static.{}.html", s.name(db).as_str(db))
         }
         Definition::Macro(mac) => match mac.kind(db) {
             hir::MacroKind::Declarative
@@ -707,10 +707,10 @@ fn filename_and_frag_for_def<'db>(
             | hir::MacroKind::DeclarativeBuiltIn
             | hir::MacroKind::Attr
             | hir::MacroKind::ProcMacro => {
-                format!("macro.{}.html", mac.name(db).as_str())
+                format!("macro.{}.html", mac.name(db).as_str(db))
             }
             hir::MacroKind::Derive | hir::MacroKind::DeriveBuiltIn => {
-                format!("derive.{}.html", mac.name(db).as_str())
+                format!("derive.{}.html", mac.name(db).as_str(db))
             }
         },
         Definition::Field(field) => {
@@ -720,7 +720,7 @@ fn filename_and_frag_for_def<'db>(
                 hir::Variant::EnumVariant(it) => Definition::EnumVariant(it),
             };
             let (_, file, _) = filename_and_frag_for_def(db, def)?;
-            return Some((def, file, Some(format!("structfield.{}", field.name(db).as_str()))));
+            return Some((def, file, Some(format!("structfield.{}", field.name(db).as_str(db)))));
         }
         Definition::SelfType(impl_) => {
             let adt = impl_.self_ty(db).as_adt()?.into();
@@ -729,7 +729,7 @@ fn filename_and_frag_for_def<'db>(
             return Some((adt, file, Some(String::from("impl"))));
         }
         Definition::ExternCrateDecl(it) => {
-            format!("{}/index.html", it.name(db).as_str())
+            format!("{}/index.html", it.name(db).as_str(db))
         }
         Definition::Local(_)
         | Definition::GenericParam(_)
@@ -761,16 +761,16 @@ fn get_assoc_item_fragment(db: &dyn HirDatabase, assoc_item: hir::AssocItem) -> 
             // Rustdoc makes this decision based on whether a method 'has defaultness'.
             // Currently this is only the case for provided trait methods.
             if is_trait_method && !function.has_body(db) {
-                format!("tymethod.{}", function.name(db).as_str())
+                format!("tymethod.{}", function.name(db).as_str(db))
             } else {
-                format!("method.{}", function.name(db).as_str())
+                format!("method.{}", function.name(db).as_str(db))
             }
         }
         AssocItem::Const(constant) => {
-            format!("associatedconstant.{}", constant.name(db)?.as_str())
+            format!("associatedconstant.{}", constant.name(db)?.as_str(db))
         }
         AssocItem::TypeAlias(ty) => {
-            format!("associatedtype.{}", ty.name(db).as_str())
+            format!("associatedtype.{}", ty.name(db).as_str(db))
         }
     })
 }

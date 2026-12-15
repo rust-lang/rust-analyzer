@@ -36,7 +36,7 @@ pub(crate) fn move_to_mod_rs(acc: &mut Assists, ctx: &AssistContext<'_, '_>) -> 
     }
 
     let target = source_file.syntax().text_range();
-    let module_name = module.name(ctx.db())?.as_str().to_smolstr();
+    let module_name = module.name(ctx.db())?.as_str(ctx.db()).to_smolstr();
     let path = format!("./{module_name}/mod.rs");
     let dst = AnchoredPathBuf { anchor: ctx.vfs_file_id(), path };
     acc.add(

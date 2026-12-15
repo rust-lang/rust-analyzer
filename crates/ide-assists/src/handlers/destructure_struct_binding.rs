@@ -272,7 +272,7 @@ fn get_names_in_scope(
     let mut names = FxHashSet::default();
     scope.process_all_names(&mut |name, scope| {
         if let hir::ScopeDef::Local(_) = scope {
-            names.insert(name.as_str().into());
+            names.insert(name.as_str(ctx.db()).into());
         }
     });
     Some(names)

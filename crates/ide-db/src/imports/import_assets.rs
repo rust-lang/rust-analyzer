@@ -524,7 +524,7 @@ fn path_applicable_imports(
         [first_qsegment, qualifier_rest @ ..] => items_locator::items_with_name(
             db,
             current_crate,
-            NameToImport::Exact(first_qsegment.as_str().to_owned(), true),
+            NameToImport::Exact(first_qsegment.as_str(db).to_owned(), true),
             AssocSearchMode::Exclude,
         )
         .flat_map(|(item, do_not_complete)| {
@@ -726,18 +726,18 @@ fn validate_resolvable(
         }
         let name = assoc.name(db)?;
         let is_match = match candidate {
-            NameToImport::Prefix(text, true) => name.as_str().starts_with(text),
+            NameToImport::Prefix(text, true) => name.as_str(db).starts_with(text),
             NameToImport::Prefix(text, false) => {
-                name.as_str().chars().zip(text.chars()).all(|(name_char, candidate_char)| {
+                name.as_str(db).chars().zip(text.chars()).all(|(name_char, candidate_char)| {
                     name_char.eq_ignore_ascii_case(&candidate_char)
                 })
             }
-            NameToImport::Exact(text, true) => name.as_str() == text,
-            NameToImport::Exact(text, false) => name.as_str().eq_ignore_ascii_case(text),
-            NameToImport::Fuzzy(text, true) => text.chars().all(|c| name.as_str().contains(c)),
-            NameToImport::Fuzzy(text, false) => text
-                .chars()
-                .all(|c| name.as_str().chars().any(|name_char| name_char.eq_ignore_ascii_case(&c))),
+            NameToImport::Exact(text, true) => name.as_str(db) == text,
+            NameToImport::Exact(text, false) => name.as_str(db).eq_ignore_ascii_case(text),
+            NameToImport::Fuzzy(text, true) => text.chars().all(|c| name.as_str(db).contains(c)),
+            NameToImport::Fuzzy(text, false) => text.chars().all(|c| {
+                name.as_str(db).chars().any(|name_char| name_char.eq_ignore_ascii_case(&c))
+            }),
         };
         if !is_match {
             return None;

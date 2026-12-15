@@ -235,7 +235,7 @@ impl<'db> ResolutionScope<'db> {
                 None,
                 |assoc_item| {
                     let item_name = assoc_item.name(self.scope.db)?;
-                    if item_name.as_str() == name.text() {
+                    if item_name.as_str(self.scope.db) == name.text() {
                         Some(hir::PathResolution::Def(assoc_item.into()))
                     } else {
                         None

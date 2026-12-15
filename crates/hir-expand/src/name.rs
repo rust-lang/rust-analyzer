@@ -174,9 +174,19 @@ impl Name {
     /// Returns the text this name represents if it isn't a tuple field.
     ///
     /// Do not use this for user-facing text, use `display` instead to handle editions properly.
-    // FIXME: This should take a database argument to hide the interning
     #[inline]
-    pub fn as_str(&self) -> &str {
+    pub fn as_str(&self, db: &dyn SourceDatabase) -> &str {
+        _ = db;
+        self.as_str_no_db()
+    }
+
+    /// Returns the text this name represents if it isn't a tuple field.
+    ///
+    /// Do not use this for user-facing text, use `display` instead to handle editions properly.
+    // FIXME: remove this method in favor of `Self::as_str`
+    #[doc(hidden)]
+    #[inline]
+    pub fn as_str_no_db(&self) -> &str {
         self.symbol.as_str()
     }
 
@@ -204,7 +214,7 @@ impl Name {
 
     #[inline]
     pub fn is_generated(&self) -> bool {
-        is_generated(self.as_str())
+        is_generated(self.as_str_no_db())
     }
 }
 

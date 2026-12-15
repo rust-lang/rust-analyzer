@@ -1360,7 +1360,11 @@ fn render_dyn_compatibility(
         DynCompatibilityViolation::SupertraitConst => buf.push_str("having a `const` supertrait"),
         DynCompatibilityViolation::Method(func, mvc) => {
             let name = func.name(db);
-            format_to!(buf, "having a method `{}` that is not dispatchable due to ", name.as_str());
+            format_to!(
+                buf,
+                "having a method `{}` that is not dispatchable due to ",
+                name.as_str(db)
+            );
             let desc = match mvc {
                 MethodViolation::StaticMethod => "missing a receiver",
                 MethodViolation::ReferencesSelfInput => "having a parameter referencing `Self`",
@@ -1382,19 +1386,19 @@ fn render_dyn_compatibility(
             // FIXME: Handle the specific violation (matters only on nightly).
             let name = const_.name(db);
             if let Some(name) = name {
-                format_to!(buf, "having an associated constant `{}`", name.as_str());
+                format_to!(buf, "having an associated constant `{}`", name.as_str(db));
             } else {
                 buf.push_str("having an associated constant");
             }
         }
         DynCompatibilityViolation::GenericAssocTy(alias) => {
             let name = alias.name(db);
-            format_to!(buf, "having a generic associated type `{}`", name.as_str());
+            format_to!(buf, "having a generic associated type `{}`", name.as_str(db));
         }
         DynCompatibilityViolation::HasNonCompatibleSuperTrait(super_trait, _) => {
             // FIXME: Show the supertrait violations.
             let name = super_trait.name(db);
-            format_to!(buf, "having a dyn-incompatible supertrait `{}`", name.as_str());
+            format_to!(buf, "having a dyn-incompatible supertrait `{}`", name.as_str(db));
         }
     }
 }

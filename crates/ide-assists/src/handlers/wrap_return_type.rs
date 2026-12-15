@@ -254,7 +254,7 @@ fn wrapper_alias<'db>(
             let name = alias.name(ctx.db());
             let generic_arg_list = make.generic_arg_list(generic_args, false);
             let path = make.path_unqualified(
-                make.path_segment_generics(make.name_ref(name.as_str()), generic_arg_list),
+                make.path_segment_generics(make.name_ref(name.as_str(ctx.db())), generic_arg_list),
             );
 
             let new_ty = hir::Adt::from(enum_ty)

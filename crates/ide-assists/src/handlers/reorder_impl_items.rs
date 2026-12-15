@@ -122,7 +122,7 @@ fn compute_item_ranks(
             .iter()
             .flat_map(|i| i.name(ctx.db()))
             .enumerate()
-            .map(|(idx, name)| (name.as_str().to_owned(), idx))
+            .map(|(idx, name)| (name.as_str(ctx.db()).to_owned(), idx))
             .collect(),
     )
 }

@@ -115,7 +115,7 @@ impl NameGenerator {
         if let Some(scope) = scope {
             scope.process_all_names(&mut |name, scope| {
                 if let hir::ScopeDef::Local(_) = scope {
-                    generator.insert(name.as_str());
+                    generator.insert(name.as_str_no_db());
                 }
             });
         }
@@ -130,7 +130,7 @@ impl NameGenerator {
                 if let hir::ScopeDef::Local(_) = scope {
                     return;
                 }
-                generator.insert(name.as_str());
+                generator.insert(name.as_str_no_db());
             });
         }
 

@@ -461,7 +461,7 @@ mod tests {
                     let crate::hir::Expr::Path(path) = value else { return None };
                     path.mod_path()
                         .and_then(|path| path.as_ident())
-                        .is_some_and(|name| name.as_str() == "marker")
+                        .is_some_and(|name| name.as_str(&db) == "marker")
                         .then_some(expr)
                 })
             })
@@ -471,7 +471,7 @@ mod tests {
         let actual = scopes
             .scope_chain(scope)
             .flat_map(|scope| scopes.entries(scope))
-            .map(|it| it.name().as_str())
+            .map(|it| it.name().as_str(&db))
             .collect::<Vec<_>>()
             .join("\n");
         let expected = expected.join("\n");

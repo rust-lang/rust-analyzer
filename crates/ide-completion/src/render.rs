@@ -141,7 +141,7 @@ pub(crate) fn render_field(
     let is_deprecated = ctx.is_deprecated(field, None /* fields can't be assoc items */);
     let name = field.name(db);
     let (name, escaped_name) =
-        (name.as_str().to_smolstr(), name.display(db, ctx.completion.edition).to_smolstr());
+        (name.as_str(db).to_smolstr(), name.display(db, ctx.completion.edition).to_smolstr());
     let mut item = CompletionItem::new(
         SymbolKind::Field,
         ctx.source_range(),
@@ -297,7 +297,7 @@ pub(crate) fn render_expr<'db>(
     let mut snippet_formatter = |ty: &hir::Type<'_>| {
         let arg_name = ty
             .as_adt()
-            .map(|adt| stdx::to_lower_snake_case(adt.name(ctx.db).as_str()))
+            .map(|adt| stdx::to_lower_snake_case(adt.name(ctx.db).as_str(ctx.db)))
             .unwrap_or_else(|| String::from("_"));
         let res = format!("${{{i}:{arg_name}}}");
         i += 1;
@@ -306,7 +306,7 @@ pub(crate) fn render_expr<'db>(
 
     let mut label_formatter = |ty: &hir::Type<'_>| {
         ty.as_adt()
-            .map(|adt| stdx::to_lower_snake_case(adt.name(ctx.db).as_str()))
+            .map(|adt| stdx::to_lower_snake_case(adt.name(ctx.db).as_str(ctx.db)))
             .unwrap_or_else(|| String::from("..."))
     };
 
@@ -542,7 +542,7 @@ fn render_resolution_simple_<'db>(
     let mut item = CompletionItem::new(
         kind,
         ctx.source_range(),
-        local_name.as_str().to_smolstr(),
+        local_name.as_str(db).to_smolstr(),
         ctx.completion.edition,
     );
     if let ScopeDef::ModuleDef(ModuleDef::Const(konst)) = resolution {

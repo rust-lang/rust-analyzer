@@ -460,7 +460,7 @@ fn compute_fuzzy_completion_order_key(
     };
 
     import_name_buffer.clear();
-    import_name_buffer.push_str(import_name.as_str());
+    import_name_buffer.push_str(import_name.as_str_no_db());
     import_name_buffer.make_ascii_lowercase();
     import_name_buffer.find(user_input_lowercased).unwrap_or(usize::MAX)
 }

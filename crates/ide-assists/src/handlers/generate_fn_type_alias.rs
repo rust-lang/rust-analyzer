@@ -68,7 +68,7 @@ pub(crate) fn generate_fn_type_alias(acc: &mut Assists, ctx: &AssistContext<'_, 
                     let is_mut = self_ty.is_mutable_reference();
 
                     if let Some(adt) = self_ty.strip_references().as_adt() {
-                        let inner_type = make.ty(adt.name(ctx.db()).as_str());
+                        let inner_type = make.ty(adt.name(ctx.db()).as_str(ctx.db()));
 
                         let ast_self_ty =
                             if is_ref { make.ty_ref(inner_type, is_mut) } else { inner_type };

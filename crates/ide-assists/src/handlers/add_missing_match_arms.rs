@@ -633,7 +633,7 @@ fn build_pat(
                 hir::StructKind::Record => {
                     let fields = fields
                         .into_iter()
-                        .map(|f| make.ident_pat(false, false, make.name(f.name(db).as_str())))
+                        .map(|f| make.ident_pat(false, false, make.name(f.name(db).as_str(db))))
                         .map(|ident| make.record_pat_field_shorthand(ident.into()));
                     let fields = make.record_pat_field_list(fields, None);
                     make.record_pat_with_fields(path, fields).into()

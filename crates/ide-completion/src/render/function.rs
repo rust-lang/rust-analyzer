@@ -59,10 +59,10 @@ fn render(
 
     let (call, escaped_call) = match &func_kind {
         FuncKind::Method(_, Some(receiver)) => (
-            format_smolstr!("{}.{}", receiver, name.as_str()),
+            format_smolstr!("{}.{}", receiver, name.as_str(db)),
             format_smolstr!("{}.{}", receiver, name.display(db, completion.edition)),
         ),
-        _ => (name.as_str().to_smolstr(), name.display(db, completion.edition).to_smolstr()),
+        _ => (name.as_str(db).to_smolstr(), name.display(db, completion.edition).to_smolstr()),
     };
     let has_self_param = func.self_param(db).is_some();
     let mut item = CompletionItem::new(
@@ -121,7 +121,7 @@ fn render(
         } else {
             compute_type_match(completion, &ctx.completion.rebase_ty(&func.ty(db)))
         },
-        exact_name_match: compute_exact_name_match(completion, name.as_str()),
+        exact_name_match: compute_exact_name_match(completion, name.as_str(db)),
         function,
         trait_: trait_info,
         is_skipping_completion: matches!(func_kind, FuncKind::Method(_, Some(_))),
@@ -150,7 +150,7 @@ fn render(
     item.set_documentation(func.docs(db))
         .set_deprecated(ctx.is_deprecated(func, func.as_assoc_item(db)))
         .detail(detail)
-        .lookup_by(name.as_str().to_smolstr());
+        .lookup_by(name.as_str(db).to_smolstr());
 
     if let Some((cap, (self_param, params))) = complete_call_parens {
         add_call_parens(
@@ -200,7 +200,7 @@ fn compute_return_type_match(
         CompletionRelevanceReturnType::Constructor
     } else if ret_type
         .as_adt()
-        .map(|adt| adt.name(db).as_str().ends_with("Builder"))
+        .map(|adt| adt.name(db).as_str(db).ends_with("Builder"))
         .unwrap_or(false)
     {
         // fn([..]) -> [..]Builder
@@ -256,7 +256,7 @@ pub(super) fn add_call_parens<'b>(
                         None => {
                             let name = match param.ty().as_adt() {
                                 None => "_".to_owned(),
-                                Some(adt) => to_lower_snake_case(adt.name(ctx.db).as_str()),
+                                Some(adt) => to_lower_snake_case(adt.name(ctx.db).as_str(ctx.db)),
                             };
                             f(&format_args!("${{{}:{name}}}", index + offset))
                         }
@@ -309,7 +309,7 @@ fn ref_of_param(ctx: &CompletionContext<'_, '_>, arg: &str, ty: &hir::Type<'_>) 
         let ref_prefix = if mutability.is_mut() { "&mut " } else { "&" };
 
         for (name, local) in ctx.locals.iter().sorted_by_key(|&(k, _)| k.clone()) {
-            if name.as_str() == arg {
+            if name.as_str(ctx.db) == arg {
                 let local_ty = local.ty(ctx.db);
                 let added_ref = local_ty.add_reference(ctx.db, mutability);
                 let needs_ref =

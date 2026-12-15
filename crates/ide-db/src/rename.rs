@@ -280,7 +280,7 @@ fn rename_mod(
 
         // Module exists in a named file
         if !is_mod_rs {
-            let path = format!("{}.rs", new_name.as_str());
+            let path = format!("{}.rs", new_name.as_str(sema.db));
             let dst = AnchoredPathBuf { anchor, path };
             source_change.push_file_system_edit(FileSystemEdit::MoveFile { src: anchor, dst })
         }
@@ -290,12 +290,13 @@ fn rename_mod(
         //  - Module has submodules defined in separate files
         let dir_paths = match (is_mod_rs, has_detached_child, module.name(sema.db)) {
             // Go up one level since the anchor is inside the dir we're trying to rename
-            (true, _, Some(mod_name)) => {
-                Some((format!("../{}", mod_name.as_str()), format!("../{}", new_name.as_str())))
-            }
+            (true, _, Some(mod_name)) => Some((
+                format!("../{}", mod_name.as_str(sema.db)),
+                format!("../{}", new_name.as_str(sema.db)),
+            )),
             // The anchor is on the same level as target dir
             (false, true, Some(mod_name)) => {
-                Some((mod_name.as_str().to_owned(), new_name.as_str().to_owned()))
+                Some((mod_name.as_str(sema.db).to_owned(), new_name.as_str(sema.db).to_owned()))
             }
             _ => None,
         };
@@ -367,7 +368,7 @@ fn rename_reference<'db>(
                 );
             }
             IdentifierKind::Ident => {
-                new_name = Name::new_lifetime(&format!("'{}", new_name.as_str()))
+                new_name = Name::new_lifetime(&format!("'{}", new_name.as_str(sema.db)))
             }
             IdentifierKind::Lifetime => (),
             IdentifierKind::LowercaseSelf => bail!(
@@ -485,7 +486,7 @@ fn rename_field_constructors(
         let mut all_locals_source_change = SourceChange::default();
         for local in locals {
             let mut local_source_change = Definition::Local(local)
-                .rename(sema, new_name.as_str(), RenameDefinition::Yes, config)
+                .rename(sema, new_name.as_str(db), RenameDefinition::Yes, config)
                 .ok()?;
 
             let (edit, _snippet) =
@@ -734,7 +735,7 @@ fn source_edit_from_def<'db>(
                 // special cases required for renaming fields/locals in Record patterns
                 if let Some(pat_field) = pat.syntax().parent().and_then(ast::RecordPatField::cast) {
                     if let Some(name_ref) = pat_field.name_ref() {
-                        if new_name.as_str() == name_ref.text().trim_start_matches("r#")
+                        if new_name.as_str(sema.db) == name_ref.text().trim_start_matches("r#")
                             && pat.at_token().is_none()
                         {
                             // Foo { field: ref mut local } -> Foo { ref mut field }

@@ -205,7 +205,7 @@ fn existing_definition(db: &RootDatabase, variant_name: &ast::Name, variant: &En
             ),
             _ => false,
         })
-        .any(|(name, _)| name.as_str() == variant_name.text().trim_start_matches("r#"))
+        .any(|(name, _)| name.as_str(db) == variant_name.text().trim_start_matches("r#"))
 }
 
 fn extract_generic_params(

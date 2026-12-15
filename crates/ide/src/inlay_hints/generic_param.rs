@@ -64,7 +64,7 @@ pub(crate) fn hints(
         let param_name = param.name(sema.db);
 
         let should_hide = {
-            let param_name = param_name.as_str();
+            let param_name = param_name.as_str(sema.db);
             get_segment_representation(&arg).map_or(false, |seg| match seg {
                 Either::Left(Either::Left(argument)) => {
                     is_argument_similar_to_param_name(&argument, param_name)

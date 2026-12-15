@@ -2899,7 +2899,10 @@ impl<'a, 'db> Evaluator<'a, 'db> {
         let static_data = StaticSignature::of(self.db, st);
         let result = if !static_data.flags.contains(StaticFlags::EXTERN) {
             let allocation = self.db.const_eval_static(st).map_err(|e| {
-                MirEvalError::ConstEvalError(static_data.name.as_str().to_owned(), Box::new(e))
+                MirEvalError::ConstEvalError(
+                    static_data.name.as_str(self.db).to_owned(),
+                    Box::new(e),
+                )
             })?;
             self.allocate_allocation_in_heap(locals, allocation)?
         } else {

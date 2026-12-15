@@ -27,7 +27,7 @@ pub(crate) fn render_union_literal(
             p.display(ctx.db(), ctx.completion.edition).to_smolstr(),
         ),
         None => (
-            name.as_str().to_smolstr(),
+            name.as_str(ctx.db()).to_smolstr(),
             name.display(ctx.db(), ctx.completion.edition).to_smolstr(),
         ),
     };

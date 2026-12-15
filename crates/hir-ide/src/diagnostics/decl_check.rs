@@ -164,7 +164,7 @@ impl<'a> DeclValidator<'a> {
         // Check the module name.
         let Some(module_name) = module_id.name(self.db) else { return };
         let Some(module_name_replacement) =
-            to_lower_snake_case(module_name.as_str()).map(|new_name| Replacement {
+            to_lower_snake_case(module_name.as_str(self.db)).map(|new_name| Replacement {
                 current_name: module_name,
                 suggested_text: new_name,
                 expected_case: CaseType::LowerSnakeCase,
@@ -238,7 +238,7 @@ impl<'a> DeclValidator<'a> {
             .filter_map(|(pat_id, pat)| match pat {
                 Pat::Bind { id, .. } => {
                     let bind_name = &body[*id].name;
-                    let mut suggested_text = to_lower_snake_case(bind_name.as_str())?;
+                    let mut suggested_text = to_lower_snake_case(bind_name.as_str(self.db))?;
                     if is_raw_identifier(&suggested_text, edition) {
                         suggested_text.insert_str(0, "r#");
                     }
@@ -511,7 +511,7 @@ impl<'a> DeclValidator<'a> {
             .variants
             .keys()
             .filter_map(|name| {
-                to_camel_case(name.as_str()).map(|new_name| Replacement {
+                to_camel_case(name.as_str(self.db)).map(|new_name| Replacement {
                     current_name: name.clone(),
                     suggested_text: new_name,
                     expected_case: CaseType::UpperCamelCase,
@@ -714,7 +714,7 @@ impl<'a> DeclValidator<'a> {
             CaseType::UpperCamelCase => to_camel_case,
         };
         let edition = self.edition(item_id);
-        let Some(replacement) = to_expected_case_type(name.as_str()).map(|mut new_name| {
+        let Some(replacement) = to_expected_case_type(name.as_str(self.db)).map(|mut new_name| {
             if is_raw_identifier(&new_name, edition) {
                 new_name.insert_str(0, "r#");
             }

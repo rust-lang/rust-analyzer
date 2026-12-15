@@ -408,7 +408,7 @@ fn add_type_alias_impl(
     impl_def: hir::Impl,
     required: IsRequiredAssocItem,
 ) {
-    let alias_name = type_alias.name(ctx.db).as_str().to_smolstr();
+    let alias_name = type_alias.name(ctx.db).as_str(ctx.db).to_smolstr();
 
     let label = format_smolstr!("type {alias_name} =");
 

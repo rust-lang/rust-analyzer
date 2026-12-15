@@ -560,7 +560,7 @@ fn check(#[rust_analyzer::rust_fixture] ra_fixture: &str, expected: Expect) {
                     .zip_eq(variances)
                     .format_with(", ", |(name, var), f| f(&format_args!(
                         "{}: {}",
-                        name.as_str(),
+                        name.as_str(&db),
                         match var {
                             Variance::Covariant => "covariant",
                             Variance::Invariant => "invariant",

@@ -32,7 +32,7 @@ impl ModDir {
         let path = match attr_path {
             None => {
                 let mut path = self.dir_path.clone();
-                path.push(name.as_str());
+                path.push(name.as_str_no_db());
                 path
             }
             Some(attr_path) => {
@@ -63,7 +63,7 @@ impl ModDir {
         name: &Name,
         attr_path: Option<&str>,
     ) -> Result<(EditionedFileId, bool, ModDir), Box<[String]>> {
-        let name = name.as_str();
+        let name = name.as_str(db);
 
         let mut candidate_files = ArrayVec::<_, 2>::new();
         match attr_path {

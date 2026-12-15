@@ -376,7 +376,7 @@ fn f() {
     let body = Body::of(&db, def);
     assert_eq!(body.assert_expr_only().bindings.len(), 1, "should have a binding for `B`");
     assert_eq!(
-        body[BindingId::from_raw(RawIdx::from_u32(0))].name.as_str(),
+        body[BindingId::from_raw(RawIdx::from_u32(0))].name.as_str(&db),
         "B",
         "should have a binding for `B`",
     );
@@ -402,7 +402,7 @@ fn main() {
     let body = Body::of(&db, def);
     assert_eq!(body.assert_expr_only().bindings.len(), 1, "should have a binding for `CrateNum`");
     assert_eq!(
-        body[BindingId::from_raw(RawIdx::from_u32(0))].name.as_str(),
+        body[BindingId::from_raw(RawIdx::from_u32(0))].name.as_str(&db),
         "CrateNum",
         "should have a binding for `CrateNum`",
     );

@@ -18,7 +18,7 @@ pub(super) fn complete_macro_use(
     for mod_def in krate.root_module(ctx.db).declarations(ctx.db) {
         if let ModuleDef::Macro(mac) = mod_def {
             let mac_name = mac.name(ctx.db);
-            let mac_name = mac_name.as_str();
+            let mac_name = mac_name.as_str(ctx.db);
 
             let already_imported = existing_imports
                 .iter()

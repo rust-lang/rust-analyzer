@@ -673,15 +673,15 @@ impl fmt::Debug for AdtDef {
         crate::with_attached_db(|db| match self.0 {
             AdtDefInner::Struct { id, .. } => {
                 let data = StructSignature::of(db, id);
-                f.write_str(data.name.as_str())
+                f.write_str(data.name.as_str(db))
             }
             AdtDefInner::Union { id, .. } => {
                 let data = UnionSignature::of(db, id);
-                f.write_str(data.name.as_str())
+                f.write_str(data.name.as_str(db))
             }
             AdtDefInner::Enum { id, .. } => {
                 let data = EnumSignature::of(db, id);
-                f.write_str(data.name.as_str())
+                f.write_str(data.name.as_str(db))
             }
         })
     }

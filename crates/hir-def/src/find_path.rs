@@ -508,7 +508,7 @@ struct Choice {
 impl Choice {
     fn new(kind: PathKind, name: Name, stability: Stability) -> Self {
         Self {
-            path_text_len: path_kind_len(kind) + name.as_str().len(),
+            path_text_len: path_kind_len(kind) + name.as_str_no_db().len(),
             stability,
             has_prelude_segment: name == sym::prelude,
             path: ModPath::from_segments(kind, iter::once(name)),
@@ -516,7 +516,7 @@ impl Choice {
     }
 
     fn push(mut self, name: Name) -> Self {
-        self.path_text_len += name.as_str().len();
+        self.path_text_len += name.as_str_no_db().len();
         self.has_prelude_segment |= name == sym::prelude;
         self.path.push_segment(name);
         self
@@ -546,7 +546,7 @@ impl Choice {
         {
             Ordering::Less => return,
             Ordering::Equal => {
-                other.path_text_len += name.as_str().len();
+                other.path_text_len += name.as_str_no_db().len();
                 if let Ordering::Less | Ordering::Equal =
                     current.path_text_len.cmp(&other.path_text_len)
                 {
@@ -554,7 +554,7 @@ impl Choice {
                 }
             }
             Ordering::Greater => {
-                other.path_text_len += name.as_str().len();
+                other.path_text_len += name.as_str_no_db().len();
             }
         }
         other.path.push_segment(name);

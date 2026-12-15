@@ -67,7 +67,7 @@ fn discover_tests_in_module(
         let module_name = c
             .name(db)
             .as_ref()
-            .map(|n| n.as_str().to_owned())
+            .map(|n| n.as_str(db).to_owned())
             .unwrap_or_else(|| "[mod without name]".to_owned());
         let module_id = format!("{prefix_id}::{module_name}");
         let module_children = discover_tests_in_module(db, c, module_id.clone(), only_in_this_file);
@@ -95,7 +95,7 @@ fn discover_tests_in_module(
             continue;
         }
         let nav = f.try_to_nav(&sema).map(|r| r.call_site);
-        let fn_name = f.name(db).as_str().to_owned();
+        let fn_name = f.name(db).as_str(db).to_owned();
         r.push(TestItem {
             id: format!("{prefix_id}::{fn_name}"),
             kind: TestItemKind::Function,
@@ -153,7 +153,8 @@ fn find_module_id_and_test_parents(
     let parent = Some(id.clone());
     id += "::";
     let module_name = &module.name(sema.db);
-    let module_name = module_name.as_ref().map(|n| n.as_str()).unwrap_or("[mod without name]");
+    let module_name =
+        module_name.as_ref().map(|n| n.as_str(sema.db)).unwrap_or("[mod without name]");
     id += module_name;
     let nav = NavigationTarget::from_module_to_decl(sema.db, module).call_site;
     r.push(TestItem {

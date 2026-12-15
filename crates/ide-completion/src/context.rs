@@ -872,7 +872,7 @@ impl<'a, 'db> CompletionContext<'a, 'db> {
             if let ScopeDef::Local(local) = scope {
                 // synthetic names currently leak out as we lack synthetic hygiene, so filter them
                 // out here
-                if name.as_str().starts_with('<') {
+                if name.as_str(db).starts_with('<') {
                     return;
                 }
                 locals.insert(name, local);

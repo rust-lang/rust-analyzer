@@ -328,7 +328,7 @@ fn resolve_path_to_modules(
                 let root_module = Crate::from(krate).root_module(db);
                 for child in root_module.children(db) {
                     if let Some(name) = child.name(db)
-                        && names_match(name.as_str(), first_segment)
+                        && names_match(name.as_str(db), first_segment)
                     {
                         candidate_modules.push((child, true));
                     }
@@ -345,7 +345,7 @@ fn resolve_path_to_modules(
                 module
                     .modules_in_scope(db, !local)
                     .into_iter()
-                    .filter(|(name, _)| names_match(name.as_str(), segment))
+                    .filter(|(name, _)| names_match(name.as_str(db), segment))
                     .map(move |(_, module)| (module, local))
             })
             .unique()

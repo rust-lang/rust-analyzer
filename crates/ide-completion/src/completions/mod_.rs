@@ -58,7 +58,7 @@ pub(crate) fn complete_mod(
 
     let existing_mod_declarations = current_module
         .children(ctx.db)
-        .filter_map(|module| Some(module.name(ctx.db)?.as_str().to_owned()))
+        .filter_map(|module| Some(module.name(ctx.db)?.as_str(ctx.db).to_owned()))
         .filter(|module| module != ctx.original_token.text())
         .collect::<FxHashSet<_>>();
 
@@ -152,7 +152,7 @@ fn directory_to_look_for_submodules(
     module_chain_to_containing_module_file(module, db)
         .into_iter()
         .filter_map(|module| module.name(db))
-        .try_fold(base_directory, |path, name| path.join(name.as_str()))
+        .try_fold(base_directory, |path, name| path.join(name.as_str(db)))
 }
 
 fn module_chain_to_containing_module_file(

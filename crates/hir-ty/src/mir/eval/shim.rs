@@ -47,7 +47,7 @@ impl<'a, 'db> Evaluator<'a, 'db> {
 
         if is_intrinsic {
             return self.exec_intrinsic(
-                function_data.name.as_str(),
+                function_data.name.as_str(self.db),
                 args,
                 generic_args,
                 destination,
@@ -66,7 +66,7 @@ impl<'a, 'db> Evaluator<'a, 'db> {
         if is_extern_c {
             return self
                 .exec_extern_c(
-                    function_data.name.as_str(),
+                    function_data.name.as_str(self.db),
                     args,
                     generic_args,
                     destination,

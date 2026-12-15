@@ -114,7 +114,7 @@ pub(crate) fn complete_attribute_path(
         Qualified::No => {
             ctx.process_all_names(&mut |name, def, doc_aliases| match def {
                 hir::ScopeDef::ModuleDef(hir::ModuleDef::Macro(m)) if m.is_attr(ctx.db) => {
-                    if !DUPLICATE_ATTR.contains(&name.as_str()) {
+                    if !DUPLICATE_ATTR.contains(&name.as_str(ctx.db)) {
                         acc.add_macro(ctx, path_ctx, m, name)
                     }
                 }

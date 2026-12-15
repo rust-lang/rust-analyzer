@@ -939,7 +939,7 @@ impl Printer<'_> {
                         if let Pat::Bind { id, subpat: None } = &self.store[arg.pat]
                             && let Binding { name, mode: BindingAnnotation::Unannotated, .. } =
                                 &self.store.assert_expr_only().bindings[*id]
-                            && name.as_str() == field_name
+                            && name.as_str(self.db) == field_name
                         {
                             same_name = true;
                         }

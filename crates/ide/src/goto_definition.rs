@@ -305,10 +305,10 @@ fn find_definition_for_comparison_operators(
     };
 
     let fn_name = f.name(sema.db);
-    let fn_name_str = fn_name.as_str();
+    let fn_name_str = fn_name.as_str(sema.db);
 
     let trait_name = t.name(sema.db);
-    let trait_name_str = trait_name.as_str();
+    let trait_name_str = trait_name.as_str(sema.db);
 
     let (target_fn_name, expected_trait) = match fn_name_str {
         "ne" => ("eq", "PartialEq"),
@@ -322,7 +322,7 @@ fn find_definition_for_comparison_operators(
 
     let primary_f = t.items(sema.db).into_iter().find_map(|item| {
         if let hir::AssocItem::Function(func) = item
-            && func.name(sema.db).as_str() == target_fn_name
+            && func.name(sema.db).as_str(sema.db) == target_fn_name
         {
             return Some(func);
         }
@@ -382,7 +382,7 @@ fn try_lookup_macro_def_in_macro_use(
 
     for mod_def in krate.root_module(sema.db).declarations(sema.db) {
         if let ModuleDef::Macro(mac) = mod_def
-            && mac.name(sema.db).as_str() == token.text()
+            && mac.name(sema.db).as_str(sema.db) == token.text()
             && let Some(nav) = mac.try_to_nav(sema)
         {
             return Some(nav.call_site);

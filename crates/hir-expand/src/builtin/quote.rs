@@ -209,7 +209,7 @@ impl_to_to_tokentrees! {
     span: &str => self { crate::tt::Literal{text_and_suffix: Symbol::intern(&self.escape_default().to_smolstr()), span, kind: tt::LitKind::Str, suffix_len: 0 }};
     span: String => self { crate::tt::Literal{text_and_suffix: Symbol::intern(&self.escape_default().to_smolstr()), span, kind: tt::LitKind::Str, suffix_len: 0 }};
     span: Name => self {
-        let (kind, s) = IdentKind::split_from_symbol(self.as_str());
+        let (kind, s) = IdentKind::split_from_symbol(self.as_str_no_db());
         crate::tt::Ident{sym: Symbol::intern(s), span, kind }
     };
     span: Symbol => self {

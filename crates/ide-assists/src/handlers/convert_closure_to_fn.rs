@@ -361,9 +361,11 @@ fn compute_closure_type_params(
     let mut mentioned_names = mentioned_generic_params
         .iter()
         .filter_map(|param| match param {
-            hir::GenericParam::TypeParam(param) => Some(param.name(ctx.db()).as_str().to_smolstr()),
+            hir::GenericParam::TypeParam(param) => {
+                Some(param.name(ctx.db()).as_str(ctx.db()).to_smolstr())
+            }
             hir::GenericParam::ConstParam(param) => {
-                Some(param.name(ctx.db()).as_str().to_smolstr())
+                Some(param.name(ctx.db()).as_str(ctx.db()).to_smolstr())
             }
             hir::GenericParam::LifetimeParam(_) => None,
         })

@@ -53,7 +53,7 @@ pub(crate) fn move_module_to_file(acc: &mut Assists, ctx: &AssistContext<'_, '_>
                 let db = ctx.db();
                 match parent_module.name(db) {
                     Some(name) if !parent_module.is_mod_rs(db) && !parent_module.has_path(db) => {
-                        format_to!(buf, "{}/", name.as_str())
+                        format_to!(buf, "{}/", name.as_str(db))
                     }
                     _ => (),
                 }

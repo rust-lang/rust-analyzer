@@ -18,7 +18,7 @@ fn render(ctx: RenderContext<'_, '_>, const_: hir::Const) -> Option<CompletionIt
     let db = ctx.db();
     let name = const_.name(db)?;
     let (name, escaped_name) =
-        (name.as_str().to_smolstr(), name.display(db, ctx.completion.edition).to_smolstr());
+        (name.as_str(db).to_smolstr(), name.display(db, ctx.completion.edition).to_smolstr());
     let detail = const_.display(db, ctx.completion.display_target).to_string();
 
     let mut item =

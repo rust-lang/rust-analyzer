@@ -50,7 +50,7 @@ fn render(
     };
 
     let (name, escaped_name) =
-        (name.as_str(), name.display(ctx.db(), completion.edition).to_smolstr());
+        (name.as_str(completion.db), name.display(ctx.db(), completion.edition).to_smolstr());
     let docs = macro_.docs(completion.db);
     let is_fn_like = macro_.is_fn_like(completion.db);
     let (bra, ket) = if is_fn_like {
@@ -133,7 +133,7 @@ fn guess_macro_braces(
     let docs = docs.map(Documentation::as_str).unwrap_or_default();
 
     let mut votes = [0, 0, 0];
-    for (idx, s) in docs.match_indices(macro_name).chain(docs.match_indices(orig_name.as_str())) {
+    for (idx, s) in docs.match_indices(macro_name).chain(docs.match_indices(orig_name.as_str(db))) {
         let (before, after) = (&docs[..idx], &docs[idx + s.len()..]);
         // Ensure to match the full word
         if after.starts_with('!')

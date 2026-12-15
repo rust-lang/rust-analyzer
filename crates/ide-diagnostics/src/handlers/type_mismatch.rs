@@ -339,7 +339,7 @@ fn remove_unnecessary_wrapper(
     }
 
     builder.add_file_edits(file_id.file_id(ctx.db()), editor);
-    let name = format!("Remove unnecessary {}() wrapper", variant.name(db).as_str());
+    let name = format!("Remove unnecessary {}() wrapper", variant.name(db).as_str(db));
     acc.push(fix(
         "remove_unnecessary_wrapper",
         &name,

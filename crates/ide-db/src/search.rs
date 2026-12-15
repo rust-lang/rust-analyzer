@@ -672,7 +672,7 @@ impl<'a, 'db> FindUsages<'a, 'db> {
             let _p = tracing::info_span!("collect_possible_aliases").entered();
 
             let db = sema.db;
-            let container_name = container.name(db).as_str().to_smolstr();
+            let container_name = container.name(db).as_str(db).to_smolstr();
             let search_scope = Definition::from(container).search_scope(db);
             let mut seen = FxHashSet::default();
             let mut completed = FxHashSet::default();
@@ -978,7 +978,7 @@ impl<'a, 'db> FindUsages<'a, 'db> {
                 self.def
                     .name(sema.db)
                     .or_else(self_kw_refs)
-                    .map(|it| it.as_str().trim_start_matches('\'').to_smolstr())
+                    .map(|it| it.as_str(sema.db).trim_start_matches('\'').to_smolstr())
             }
         };
         let name = match &name {

@@ -54,33 +54,36 @@ impl std::fmt::Debug for SolverDefId<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         crate::with_attached_db(|db| match *self {
             SolverDefId::AdtId(AdtId::StructId(id)) => {
-                f.debug_tuple("AdtId").field(&StructSignature::of(db, id).name.as_str()).finish()
+                f.debug_tuple("AdtId").field(&StructSignature::of(db, id).name.as_str(db)).finish()
             }
             SolverDefId::AdtId(AdtId::EnumId(id)) => {
-                f.debug_tuple("AdtId").field(&EnumSignature::of(db, id).name.as_str()).finish()
+                f.debug_tuple("AdtId").field(&EnumSignature::of(db, id).name.as_str(db)).finish()
             }
             SolverDefId::AdtId(AdtId::UnionId(id)) => {
-                f.debug_tuple("AdtId").field(&UnionSignature::of(db, id).name.as_str()).finish()
+                f.debug_tuple("AdtId").field(&UnionSignature::of(db, id).name.as_str(db)).finish()
             }
             SolverDefId::ConstId(id) => f
                 .debug_tuple("ConstId")
-                .field(&ConstSignature::of(db, id).name.as_ref().map_or("_", |name| name.as_str()))
+                .field(
+                    &ConstSignature::of(db, id).name.as_ref().map_or("_", |name| name.as_str(db)),
+                )
                 .finish(),
             SolverDefId::FunctionId(id) => f
                 .debug_tuple("FunctionId")
-                .field(&FunctionSignature::of(db, id).name.as_str())
+                .field(&FunctionSignature::of(db, id).name.as_str(db))
                 .finish(),
             SolverDefId::ImplId(id) => f.debug_tuple("ImplId").field(&id).finish(),
             SolverDefId::BuiltinDeriveImplId(id) => f.debug_tuple("ImplId").field(&id).finish(),
-            SolverDefId::StaticId(id) => {
-                f.debug_tuple("StaticId").field(&StaticSignature::of(db, id).name.as_str()).finish()
-            }
+            SolverDefId::StaticId(id) => f
+                .debug_tuple("StaticId")
+                .field(&StaticSignature::of(db, id).name.as_str(db))
+                .finish(),
             SolverDefId::TraitId(id) => {
-                f.debug_tuple("TraitId").field(&TraitSignature::of(db, id).name.as_str()).finish()
+                f.debug_tuple("TraitId").field(&TraitSignature::of(db, id).name.as_str(db)).finish()
             }
             SolverDefId::TypeAliasId(id) => f
                 .debug_tuple("TypeAliasId")
-                .field(&TypeAliasSignature::of(db, id).name.as_str())
+                .field(&TypeAliasSignature::of(db, id).name.as_str(db))
                 .finish(),
             SolverDefId::InternedClosureId(id) => {
                 f.debug_tuple("InternedClosureId").field(&id).finish()
@@ -99,22 +102,22 @@ impl std::fmt::Debug for SolverDefId<'_> {
                 f.debug_tuple("EnumVariantId")
                     .field(&format_args!(
                         "\"{}::{}\"",
-                        EnumSignature::of(db, parent_enum).name.as_str(),
-                        parent_enum.enum_variants(db).variant_name_by_id(id).unwrap().as_str()
+                        EnumSignature::of(db, parent_enum).name.as_str(db),
+                        parent_enum.enum_variants(db).variant_name_by_id(id).unwrap().as_str(db)
                     ))
                     .finish()
             }
             SolverDefId::AnonConstId(id) => f.debug_tuple("AnonConstId").field(&id).finish(),
             SolverDefId::Ctor(Ctor::Struct(id)) => {
-                f.debug_tuple("Ctor").field(&StructSignature::of(db, id).name.as_str()).finish()
+                f.debug_tuple("Ctor").field(&StructSignature::of(db, id).name.as_str(db)).finish()
             }
             SolverDefId::Ctor(Ctor::Enum(id)) => {
                 let parent_enum = id.loc(db).parent;
                 f.debug_tuple("Ctor")
                     .field(&format_args!(
                         "\"{}::{}\"",
-                        EnumSignature::of(db, parent_enum).name.as_str(),
-                        parent_enum.enum_variants(db).variant_name_by_id(id).unwrap().as_str()
+                        EnumSignature::of(db, parent_enum).name.as_str(db),
+                        parent_enum.enum_variants(db).variant_name_by_id(id).unwrap().as_str(db)
                     ))
                     .finish()
             }

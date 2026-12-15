@@ -108,7 +108,7 @@ fn compute_fields_ranks(
         .fields(ctx.db())
         .into_iter()
         .enumerate()
-        .map(|(idx, field)| (field.name(ctx.db()).as_str().to_owned(), idx))
+        .map(|(idx, field)| (field.name(ctx.db()).as_str(ctx.db()).to_owned(), idx))
         .collect();
 
     Some(res)

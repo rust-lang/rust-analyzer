@@ -152,7 +152,10 @@ impl ModPath {
             PathKind::Abs => 0,
             PathKind::DollarCrate(_) => "$crate".len(),
         };
-        self.segments().iter().map(|segment| segment.as_str().len()).fold(base, core::ops::Add::add)
+        self.segments()
+            .iter()
+            .map(|segment| segment.as_str_no_db().len())
+            .fold(base, core::ops::Add::add)
     }
 
     pub fn is_ident(&self) -> bool {
@@ -250,7 +253,7 @@ fn display_fmt_path(
         first_segment = false;
         match edition {
             Some(edition) => segment.display(db, edition).fmt(f)?,
-            None => fmt::Display::fmt(segment.as_str(), f)?,
+            None => fmt::Display::fmt(segment.as_str(db), f)?,
         };
     }
     Ok(())
