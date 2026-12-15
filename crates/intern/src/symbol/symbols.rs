@@ -1,16 +1,17 @@
 //! Module defining all known symbols required by the rest of rust-analyzer.
 #![allow(non_upper_case_globals)]
 
-use std::{
-    hash::{BuildHasher, BuildHasherDefault},
-    ptr::NonNull,
-};
+use std::hash::{BuildHasher, BuildHasherDefault};
 
 use arrayvec::ArrayString;
 use dashmap::{DashMap, SharedValue};
+use macros::to_byte_str;
 use rustc_hash::FxHasher;
 
-use crate::{Symbol, symbol::TaggedArcPtr};
+use crate::{
+    Symbol,
+    symbol::{StaticSymbol, TaggedArcPtr},
+};
 
 macro_rules! last {
     ( $($elems:literal,)+ ) => {
@@ -21,18 +22,6 @@ macro_rules! last {
 impl Integer {
     #[inline]
     pub fn as_uint(sym: &Symbol) -> Option<usize> {
-        if !sym.repr.is_arc() {
-            let elem_ref = sym.repr.pointer();
-            // SAFETY: The types have the same layout.
-            let elem_ref = unsafe { std::mem::transmute::<NonNull<*const str>, &&str>(elem_ref) };
-            Self::LIST.element_offset(elem_ref)
-        } else {
-            Self::as_uint_cold(sym)
-        }
-    }
-
-    #[cold]
-    fn as_uint_cold(sym: &Symbol) -> Option<usize> {
         sym.as_str().parse().ok()
     }
 }
@@ -47,8 +36,15 @@ macro_rules! define_symbols {
             pub enum $list_type_name {}
             impl $list_type_name {
                 // Ensure we covered all numbers.
-                const LIST: &[&str; last!($($list_idx,)+) + 1] = {
-                    static LIST: [&str; last!($($list_idx,)+) + 1] = [ $( concat!($list_prefix, $list_idx), )* ];
+                const LIST: &[TaggedArcPtr] = {
+                    static LIST: [TaggedArcPtr; last!($($list_idx,)+) + 1] = [
+                        $(
+                            {
+                                static REPR: StaticSymbol<{ to_byte_str!($list_prefix $list_idx).len() }> = StaticSymbol::new(*to_byte_str!($list_prefix $list_idx));
+                                TaggedArcPtr::static_symbol(&REPR)
+                            },
+                        )*
+                    ];
                     &LIST
                 };
 
@@ -66,7 +62,7 @@ macro_rules! define_symbols {
                 #[inline]
                 pub fn get(idx: usize) -> Symbol {
                     match Self::LIST.get(idx) {
-                        Option::Some(s) => Symbol { repr: TaggedArcPtr::non_arc(s) },
+                        Option::Some(&s) => Symbol { repr: s },
                         Option::None => Self::create(idx),
                     }
                 }
@@ -76,43 +72,42 @@ macro_rules! define_symbols {
         // The strings should be in `static`s so that symbol equality holds.
         $(
             pub const $name: Symbol = {
-                static SYMBOL_STR: &str = stringify!($name);
-                Symbol { repr: TaggedArcPtr::non_arc(&SYMBOL_STR) }
+                static REPR: StaticSymbol<{ to_byte_str!($name).len() }> = StaticSymbol::new(*to_byte_str!($name));
+                Symbol { repr: TaggedArcPtr::static_symbol(&REPR) }
             };
         )*
         $(
             pub const $alias: Symbol = {
-                static SYMBOL_STR: &str = $value;
-                Symbol { repr: TaggedArcPtr::non_arc(&SYMBOL_STR) }
+                static REPR: StaticSymbol<{ to_byte_str!($value).len() }> = StaticSymbol::new(*to_byte_str!($value));
+                Symbol { repr: TaggedArcPtr::static_symbol(&REPR) }
             };
         )*
 
 
-        pub(super) fn prefill() -> DashMap<Symbol, (), BuildHasherDefault<FxHasher>> {
-            let mut dashmap_ = <DashMap<Symbol, (), BuildHasherDefault<FxHasher>>>::with_hasher(BuildHasherDefault::default());
+        pub(super) fn prefill() -> DashMap<TaggedArcPtr, (), BuildHasherDefault<FxHasher>> {
+            let mut dashmap_ = <DashMap<TaggedArcPtr, (), BuildHasherDefault<FxHasher>>>::with_hasher(BuildHasherDefault::default());
 
             let hasher_ = dashmap_.hasher().clone();
             let hash_one = |it_: &str| hasher_.hash_one(it_);
             {
                 $(
-                    for s in $list_type_name::LIST {
-                        let hash_ = hash_one(s);
+                    for &s in $list_type_name::LIST {
+                        let hash_ = hash_one(s.as_str());
                         let shard_idx_ = dashmap_.determine_shard(hash_ as usize);
-                        let symbol = Symbol { repr: TaggedArcPtr::non_arc(s) };
-                        dashmap_.shards_mut()[shard_idx_].get_mut().insert(hash_, (symbol, SharedValue::new(())), |(x, _)| hash_one(x.as_str()));
+                        dashmap_.shards_mut()[shard_idx_].get_mut().insert(hash_, (s, SharedValue::new(())), |(x, _)| hash_one(x.as_str()));
                     }
                 )*
                 $(
                     let s = stringify!($name);
                     let hash_ = hash_one(s);
                     let shard_idx_ = dashmap_.determine_shard(hash_ as usize);
-                    dashmap_.shards_mut()[shard_idx_].get_mut().insert(hash_, ($name, SharedValue::new(())), |(x, _)| hash_one(x.as_str()));
+                    dashmap_.shards_mut()[shard_idx_].get_mut().insert(hash_, ($name.repr, SharedValue::new(())), |(x, _)| hash_one(x.as_str()));
                 )*
                 $(
                     let s = $value;
                     let hash_ = hash_one(s);
                     let shard_idx_ = dashmap_.determine_shard(hash_ as usize);
-                    dashmap_.shards_mut()[shard_idx_].get_mut().insert(hash_, ($alias, SharedValue::new(())), |(x, _)| hash_one(x.as_str()));
+                    dashmap_.shards_mut()[shard_idx_].get_mut().insert(hash_, ($alias.repr, SharedValue::new(())), |(x, _)| hash_one(x.as_str()));
                 )*
             }
             dashmap_

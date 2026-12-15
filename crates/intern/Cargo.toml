@@ -23,6 +23,8 @@ triomphe.workspace = true
 rayon.workspace = true
 arrayvec.workspace = true
 
+macros.workspace = true
+
 [lints]
 workspace = true
 
