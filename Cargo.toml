@@ -236,3 +236,4 @@ print_stderr = "warn"
 
 rc_buffer = "warn"
 str_to_string = "warn"
+used_underscore_binding = "warn"

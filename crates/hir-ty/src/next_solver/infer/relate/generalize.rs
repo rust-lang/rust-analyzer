@@ -416,7 +416,7 @@ impl<'db> TypeRelation<DbInterner<'db>> for Generalizer<'_, 'db> {
     fn relate_with_variance<T: Relate<DbInterner<'db>>>(
         &mut self,
         variance: Variance,
-        _info: VarianceDiagInfo<DbInterner<'db>>,
+        info: VarianceDiagInfo<DbInterner<'db>>,
         a: T,
         b: T,
     ) -> RelateResult<'db, T> {

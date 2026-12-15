@@ -1095,7 +1095,7 @@ fn render_const_scalar_from_valtree_inner<'db>(
     f: &mut HirFormatter<'_, 'db>,
     ty: Ty<'db>,
     valtree: ValTree<'db>,
-    _param_env: ParamEnv<'db>,
+    param_env: ParamEnv<'db>,
 ) -> Result {
     use TyKind;
     match ty.kind() {
@@ -1148,7 +1148,7 @@ fn render_const_scalar_from_valtree_inner<'db>(
             }
         },
         TyKind::Ref(_, inner_ty, _) => {
-            render_const_scalar_from_valtree_inner(f, inner_ty, valtree, _param_env)
+            render_const_scalar_from_valtree_inner(f, inner_ty, valtree, param_env)
         }
         TyKind::Str => {
             let bytes = valtree
@@ -1176,7 +1176,7 @@ fn render_const_scalar_from_valtree_inner<'db>(
                 let ConstKind::Value(value) = item.kind() else {
                     return f.write_str("<invalid-const>");
                 };
-                render_const_scalar_from_valtree_inner(f, inner_ty, value.value, _param_env)?;
+                render_const_scalar_from_valtree_inner(f, inner_ty, value.value, param_env)?;
             }
             write!(f, "]")
         }
@@ -1192,7 +1192,7 @@ fn render_const_scalar_from_valtree_inner<'db>(
                 let ConstKind::Value(value) = item.kind() else {
                     return f.write_str("<invalid-const>");
                 };
-                render_const_scalar_from_valtree_inner(f, inner_ty, value.value, _param_env)?;
+                render_const_scalar_from_valtree_inner(f, inner_ty, value.value, param_env)?;
             }
             write!(f, ")")
         }
