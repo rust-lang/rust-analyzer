@@ -1026,6 +1026,8 @@ impl<'a, 'db> DiagnosticsCollector<'a, 'db> {
         .unwrap_or(false);
 
         (|| {
+            use ImplIncorrectSafetyKind as Kind;
+
             let kind = match (
                 trait_,
                 impl_is_unsafe,
@@ -1034,21 +1036,15 @@ impl<'a, 'db> DiagnosticsCollector<'a, 'db> {
                 drop_maybe_dangle,
             ) {
                 // unsafe negative impl
-                (_, true, _, true, _) => ImplIncorrectSafetyKind::UnsafeNegativeImpl,
+                (_, true, _, true, _) => Kind::UnsafeNegativeImpl,
                 // unsafe impl for safe trait
-                (Some(trait_), true, false, _, false) => {
-                    let trait_ = Trait::from(trait_);
-                    ImplIncorrectSafetyKind::UnsafeImplOfSafeTrait(trait_)
-                }
+                (Some(trait_), true, false, _, false) => Kind::UnsafeImplOfSafeTrait(trait_.into()),
                 // unsafe inherent impl
-                (None, true, false, _, false) => ImplIncorrectSafetyKind::UnsafeInherentImpl,
+                (None, true, false, _, false) => Kind::UnsafeInherentImpl,
                 // safe impl for unsafe trait
-                (Some(trait_), false, true, false, _) => {
-                    let trait_ = Trait::from(trait_);
-                    ImplIncorrectSafetyKind::SafeImplOfUnsafeTrait(trait_)
-                }
+                (Some(trait_), false, true, false, _) => Kind::SafeImplOfUnsafeTrait(trait_.into()),
                 // safe impl of dangling drop
-                (_, false, false, _, true) => ImplIncorrectSafetyKind::SafeImplOfDanglingDrop,
+                (_, false, false, _, true) => Kind::SafeImplOfDanglingDrop,
                 _ => return,
             };
             self.acc.push(
