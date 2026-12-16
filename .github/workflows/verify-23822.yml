@@ -36,10 +36,12 @@ jobs:
       - name: Repeat the two regression tests
         run: |
           for attempt in 1 2 3; do
-            cargo test --locked -p rust-analyzer --test slow-tests test_flycheck_workspace_override_command ratoml_reload_flycheck_with_multiple_workspaces -- --test-threads=1
+            cargo test --locked -p rust-analyzer --test slow-tests -- --test-threads=1 test_flycheck_workspace_override_command ratoml_reload_flycheck_with_multiple_workspaces
           done
-      - run: cargo clippy --locked -p rust-analyzer --all-targets -- --cap-lints warn
+      - if: ${{ !cancelled() }}
+        run: cargo clippy --locked -p rust-analyzer --all-targets -- --cap-lints warn
       - name: Run remaining rust-analyzer tests
+        if: ${{ !cancelled() }}
         run: |
           cargo test --locked -p rust-analyzer --tests -- --test-threads=2 --skip flycheck:: --skip ratoml::
       - name: Require clean formatting
