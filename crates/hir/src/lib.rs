@@ -97,7 +97,8 @@ use hir_ide::{
 use itertools::Itertools;
 use rustc_hash::{FxHashMap, FxHashSet};
 use rustc_type_ir::{
-    AliasTyKind, TypeSuperVisitable, TypeVisitable, TypeVisitableExt, TypeVisitor, fast_reject,
+    AliasTyKind, IsRigid, TypeSuperVisitable, TypeVisitable, TypeVisitableExt, TypeVisitor,
+    fast_reject,
     inherent::{AdtDef as _, GenericArgs as _, IntoKind, SliceLike, Term as _, Ty as _},
 };
 use span::{AstIdNode, Edition, FileId};
@@ -875,7 +876,7 @@ impl Field {
     pub fn ty<'db>(&self, db: &'db dyn HirDatabase) -> Type<'db> {
         let var_id = self.parent.into();
         let ty = db.field_types(var_id)[self.id].ty().instantiate_identity().skip_norm_wip();
-        Type::new(var_id.adt_id(db).into(), ty)
+        Type::new(db, var_id.adt_id(db).into(), ty)
     }
 
     pub fn layout<'db>(&self, db: &'db dyn HirDatabase) -> Result<Layout<'db>, LayoutError> {
@@ -1042,6 +1043,7 @@ impl Enum {
     pub fn variant_body_ty<'db>(self, db: &'db dyn HirDatabase) -> Type<'db> {
         let interner = DbInterner::new_no_crate(db);
         Type::no_params(
+            db,
             Type::builtin_type_crate(db),
             match EnumSignature::variant_body_type(db, self.id) {
                 layout::IntegerType::Pointer(sign) => match sign {
@@ -1464,7 +1466,7 @@ impl DefWithBody {
             let infer = InferenceResult::of(db, def_id);
             let def_id = def_id.generic_def(db);
 
-            infer.expression_types().map(move |(_, ty)| Type::new(def_id, ty))
+            infer.expression_types().map(move |(_, ty)| Type::new(db, def_id, ty))
         })
     }
 
@@ -1474,7 +1476,7 @@ impl DefWithBody {
             let infer = InferenceResult::of(db, def_id);
             let def_id = def_id.generic_def(db);
 
-            infer.pattern_types().map(move |(_, ty)| Type::new(def_id, ty))
+            infer.pattern_types().map(move |(_, ty)| Type::new(db, def_id, ty))
         })
     }
 
@@ -1484,7 +1486,7 @@ impl DefWithBody {
             let infer = InferenceResult::of(db, def_id);
             let def_id = def_id.generic_def(db);
 
-            infer.binding_types().map(move |(_, ty)| Type::new(def_id, ty))
+            infer.binding_types().map(move |(_, ty)| Type::new(db, def_id, ty))
         })
     }
 }
@@ -1553,7 +1555,7 @@ impl Function {
                 let callable_sig =
                     db.callable_item_signature(id.into()).instantiate_identity().skip_norm_wip();
                 let ty = Ty::new_fn_ptr(interner, callable_sig);
-                Type::new(id.into(), ty)
+                Type::new(db, id.into(), ty)
             }
             AnyFunctionId::BuiltinDeriveImplMethod { method, impl_ } => {
                 // Get the type for the trait function, as we can't get the type for the impl function
@@ -1584,7 +1586,7 @@ impl Function {
     /// Get this function's return type
     pub fn ret_type(self, db: &dyn HirDatabase) -> Type<'_> {
         let (owner, sig) = self.erased_fn_sig(db);
-        Type { owner, ty: EarlyBinder::bind(sig.output()) }
+        Type { owner, ty: EarlyBinder::bind(DbInterner::new_no_crate(db), sig.output()) }
     }
 
     pub fn async_ret_type<'db>(self, db: &'db dyn HirDatabase) -> Option<Type<'db>> {
@@ -1602,7 +1604,7 @@ impl Function {
             if let ClauseKind::Projection(projection) = clause
                 && let Some(output_ty) = projection.term.as_type()
             {
-                return Some(Type::new(id.into(), output_ty));
+                return Some(Type::new(db, id.into(), output_ty));
             }
         }
         None
@@ -1635,12 +1637,13 @@ impl Function {
                 Callee::BuiltinDeriveImplMethod { method, impl_ }
             }
         };
+        let interner = DbInterner::new_no_crate(db);
         sig.inputs()
             .iter()
             .enumerate()
             .map(|(idx, &ty)| Param {
                 func: func.clone(),
-                ty: Type { owner, ty: EarlyBinder::bind(ty) },
+                ty: Type { owner, ty: EarlyBinder::bind(interner, ty) },
                 idx,
             })
             .collect()
@@ -2024,7 +2027,7 @@ impl SelfParam {
 
     pub fn ty<'db>(&self, db: &'db dyn HirDatabase) -> Type<'db> {
         let (owner, sig) = self.func.erased_fn_sig(db);
-        Type { owner, ty: EarlyBinder::bind(sig.inputs()[0]) }
+        Type { owner, ty: EarlyBinder::bind(DbInterner::new_no_crate(db), sig.inputs()[0]) }
     }
 }
 
@@ -2446,7 +2449,11 @@ impl BuiltinType {
 
     pub fn ty<'db>(self, db: &'db dyn HirDatabase) -> Type<'db> {
         let interner = DbInterner::new_no_crate(db);
-        Type::no_params(Type::builtin_type_crate(db), Ty::from_builtin_type(interner, self.inner))
+        Type::no_params(
+            db,
+            Type::builtin_type_crate(db),
+            Ty::from_builtin_type(interner, self.inner),
+        )
     }
 
     pub fn name(self) -> Name {
@@ -3219,11 +3226,12 @@ impl<'db> GenericSubstitution<'db> {
 
     /// Returns type arguments with type parameter names.
     pub fn types(&self, db: &'db dyn HirDatabase) -> Vec<(Symbol, Type<'db>)> {
+        let interner = DbInterner::new_no_crate(db);
         self.types_impl(db)
             .filter_map(|(ty, name)| {
                 Some((
                     name?.symbol().clone(),
-                    Type { ty: EarlyBinder::bind(ty), owner: self.owner },
+                    Type { ty: EarlyBinder::bind(interner, ty), owner: self.owner },
                 ))
             })
             .collect()
@@ -3236,8 +3244,9 @@ impl<'db> GenericSubstitution<'db> {
     // Note: this method is not used by rust-analyzer itself as of writing, but is
     // used by external tools, so please do not remove it even if it appears unused.
     pub fn all_types(&self, db: &'db dyn HirDatabase) -> Vec<Type<'db>> {
+        let interner = DbInterner::new_no_crate(db);
         self.types_impl(db)
-            .map(|(ty, _)| Type { ty: EarlyBinder::bind(ty), owner: self.owner })
+            .map(|(ty, _)| Type { ty: EarlyBinder::bind(interner, ty), owner: self.owner })
             .collect()
     }
 }
@@ -3653,7 +3662,7 @@ impl TypeParam {
         let interner = DbInterner::new_no_crate(db);
         let index = hir_ide::type_or_const_param_idx(db, self.id.into());
         let ty = Ty::new_param(interner, self.id, index);
-        Type::new(self.id.parent(), ty)
+        Type::new(db, self.id.parent(), ty)
     }
 
     /// FIXME: this only lists trait bounds from the item defining the type
@@ -3676,7 +3685,7 @@ impl TypeParam {
         let ty = generic_arg_from_param(db, self.id.into())?;
         match ty.kind() {
             rustc_type_ir::GenericArgKind::Type(it) if !it.is_ty_error() => {
-                Some(Type::new(self.id.parent(), it))
+                Some(Type::new(db, self.id.parent(), it))
             }
             _ => None,
         }
@@ -3737,7 +3746,7 @@ impl ConstParam {
     }
 
     pub fn ty(self, db: &dyn HirDatabase) -> Type<'_> {
-        Type::new(self.id.parent(), db.const_param_ty(self.id))
+        Type::new(db, self.id.parent(), db.const_param_ty(self.id))
     }
 
     pub fn default(self, db: &dyn HirDatabase, display_target: DisplayTarget) -> Option<String> {
@@ -3959,7 +3968,7 @@ impl Impl {
         match self.id {
             AnyImplId::ImplId(id) => {
                 let ty = db.impl_self_ty(id).instantiate_identity().skip_norm_wip();
-                Type::new(id.into(), ty)
+                Type::new(db, id.into(), ty)
             }
             AnyImplId::BuiltinDeriveImplId(id) => {
                 let loc = id.loc(db);
@@ -4037,7 +4046,10 @@ impl<'db> TraitRef<'db> {
 
     pub fn self_ty(&self) -> Type<'_> {
         let ty = self.trait_ref.self_ty();
-        Type { owner: self.owner, ty: EarlyBinder::bind(ty) }
+        // NOTE: `ty` is derived from `self.trait_ref`, and we assume that the latter already had its
+        // aliases set to non-rigid by an earlier `EarlyBinder::bind`. Thus, we use
+        // `bind_no_rigid_aliases here.
+        Type { owner: self.owner, ty: EarlyBinder::bind_no_rigid_aliases(ty) }
     }
 
     /// Returns `idx`-th argument of this trait reference if it is a type argument. Note that the
@@ -4048,7 +4060,10 @@ impl<'db> TraitRef<'db> {
             .as_slice()
             .get(idx)
             .and_then(|arg| arg.ty())
-            .map(|ty| Type { owner: self.owner, ty: EarlyBinder::bind(ty) })
+            // NOTE: `ty` is derived from `self.trait_ref`, and we assume that the latter already
+            // had its aliases set to non-rigid by an earlier `EarlyBinder::bind`. Thus, we use
+            // `bind_no_rigid_aliases` here.
+            .map(|ty| Type { owner: self.owner, ty: EarlyBinder::bind_no_rigid_aliases(ty) })
     }
 }
 
@@ -4512,16 +4527,18 @@ impl<'db> PartialEq for Type<'db> {
 impl<'db> Eq for Type<'db> {}
 
 impl<'db> Type<'db> {
-    fn new(owner: GenericDefId, ty: Ty<'db>) -> Self {
-        Type { owner: TypeOwnerId::GenericDefId(owner), ty: EarlyBinder::bind(ty) }
+    fn new(db: &'db dyn HirDatabase, owner: GenericDefId, ty: Ty<'db>) -> Self {
+        let interner = DbInterner::new_with(db, HasCrate::krate(&owner, db).id);
+        Type { owner: TypeOwnerId::GenericDefId(owner), ty: EarlyBinder::bind(interner, ty) }
     }
 
-    fn new_body(db: &dyn HirDatabase, owner: ExpressionStoreOwnerId, ty: Ty<'db>) -> Self {
-        Self::new(owner.generic_def(db), ty)
+    fn new_body(db: &'db dyn HirDatabase, owner: ExpressionStoreOwnerId, ty: Ty<'db>) -> Self {
+        Self::new(db, owner.generic_def(db), ty)
     }
 
-    fn no_params(krate: base_db::Crate, ty: Ty<'db>) -> Self {
-        Type { owner: TypeOwnerId::NoParams(krate), ty: EarlyBinder::bind(ty) }
+    fn no_params(db: &'db dyn HirDatabase, krate: base_db::Crate, ty: Ty<'db>) -> Self {
+        let interner = DbInterner::new_with(db, krate);
+        Type { owner: TypeOwnerId::NoParams(krate), ty: EarlyBinder::bind(interner, ty) }
     }
 
     fn builtin_type_crate(db: &'db dyn HirDatabase) -> base_db::Crate {
@@ -4554,16 +4571,16 @@ impl<'db> Type<'db> {
                 GenericDefId::AdtId(AdtId::EnumId(it.lookup(db).parent))
             }
             ValueTyDefId::StaticId(it) => {
-                return Type::no_params(hir_def::HasModule::krate(&it, db), ty.skip_binder());
+                return Type::no_params(db, hir_def::HasModule::krate(&it, db), ty.skip_binder());
             }
         };
-        Type::new(def, ty.instantiate_identity().skip_norm_wip())
+        Type::new(db, def, ty.instantiate_identity().skip_norm_wip())
     }
 
     /// Replace any generic parameters with error types.
     pub fn instantiate_with_errors(&self, db: &'db dyn HirDatabase) -> Self {
         let interner = DbInterner::new_no_crate(db);
-        let krate = self.krate(interner.db());
+        let krate = self.krate(db);
         let args = match self.owner {
             TypeOwnerId::GenericDefId(def) => GenericArgs::error_for_item(interner, def.into()),
             TypeOwnerId::BuiltinDeriveImplId(def) => {
@@ -4571,7 +4588,7 @@ impl<'db> Type<'db> {
             }
             TypeOwnerId::NoParams(_) => GenericArgs::empty(),
         };
-        Type::no_params(krate, self.ty.instantiate(interner, args).skip_norm_wip())
+        Type::no_params(db, krate, self.ty.instantiate(interner, args).skip_norm_wip())
     }
 
     // FIXME: Find some way with const params, maybe even lifetimes?
@@ -4588,7 +4605,10 @@ impl<'db> Type<'db> {
             }
             TypeOwnerId::NoParams(krate) => (GenericArgs::empty(), TypeOwnerId::NoParams(krate)),
         };
-        Type { owner, ty: EarlyBinder::bind(self.ty.instantiate(interner, args).skip_norm_wip()) }
+        Type {
+            owner,
+            ty: EarlyBinder::bind(interner, self.ty.instantiate(interner, args).skip_norm_wip()),
+        }
     }
 
     /// Instantiates multiple types with infer vars, keeping the same infer vars for the same owners.
@@ -4664,7 +4684,7 @@ impl<'db> Type<'db> {
 
     pub fn unknown(db: &'db dyn HirDatabase) -> Self {
         let interner = DbInterner::new_no_crate(db);
-        Type::no_params(Self::builtin_type_crate(db), Ty::new_error(interner, ErrorGuaranteed))
+        Type::no_params(db, Self::builtin_type_crate(db), Ty::new_error(interner, ErrorGuaranteed))
     }
 
     pub fn new_slice(db: &'db dyn HirDatabase, ty: Self) -> Self {
@@ -4678,19 +4698,22 @@ impl<'db> Type<'db> {
     ) -> Self {
         let interner = DbInterner::new_no_crate(db);
         let mut owner = None::<TypeOwnerId>;
-        let ty = EarlyBinder::bind(Ty::new_tup_from_iter(
+        let ty = EarlyBinder::bind(
             interner,
-            tys.into_iter().map(|ty| {
-                let ty = ty.borrow();
+            Ty::new_tup_from_iter(
+                interner,
+                tys.into_iter().map(|ty| {
+                    let ty = ty.borrow();
 
-                match &mut owner {
-                    Some(owner) => *owner = owner.must_unify(ty.owner),
-                    None => owner = Some(ty.owner),
-                }
+                    match &mut owner {
+                        Some(owner) => *owner = owner.must_unify(ty.owner),
+                        None => owner = Some(ty.owner),
+                    }
 
-                ty.ty.skip_binder()
-            }),
-        ));
+                    ty.ty.skip_binder()
+                }),
+            ),
+        );
         let owner =
             owner.unwrap_or_else(|| TypeOwnerId::NoParams(Self::builtin_type_crate(interner.db())));
         Type { owner, ty }
@@ -4698,7 +4721,7 @@ impl<'db> Type<'db> {
 
     pub fn new_unit(db: &'db dyn HirDatabase) -> Self {
         let interner = DbInterner::new_no_crate(db);
-        Type::no_params(Self::builtin_type_crate(db), Ty::new_unit(interner))
+        Type::no_params(db, Self::builtin_type_crate(db), Ty::new_unit(interner))
     }
 
     pub fn is_unit(&self) -> bool {
@@ -5059,6 +5082,7 @@ impl<'db> Type<'db> {
         // FIXME: We don't handle GATs yet.
         let projection = Ty::new_alias(
             interner,
+            IsRigid::No,
             AliasTy::new_from_args(
                 interner,
                 AliasTyKind::Projection { def_id: alias.id.into() },
@@ -5068,7 +5092,11 @@ impl<'db> Type<'db> {
 
         let infcx = interner.infer_ctxt().build(TypingMode::PostAnalysis);
         let ty = structurally_normalize_ty(&infcx, projection, env.param_env);
-        if ty.is_ty_error() { None } else { Some(Type { owner, ty: EarlyBinder::bind(ty) }) }
+        if ty.is_ty_error() {
+            None
+        } else {
+            Some(Type { owner, ty: EarlyBinder::bind(interner, ty) })
+        }
     }
 
     pub fn is_copy(&self, db: &'db dyn HirDatabase) -> bool {
@@ -5705,7 +5733,7 @@ impl<'db> Type<'db> {
     }
 
     pub fn as_associated_type_parent_trait(&self, db: &'db dyn HirDatabase) -> Option<Trait> {
-        let TyKind::Alias(AliasTy { kind: AliasTyKind::Projection { def_id }, .. }) =
+        let TyKind::Alias(_, AliasTy { kind: AliasTyKind::Projection { def_id }, .. }) =
             self.ty.skip_binder().kind()
         else {
             return None;
@@ -5717,7 +5745,10 @@ impl<'db> Type<'db> {
     }
 
     fn derived(&self, ty: Ty<'db>) -> Self {
-        Type { owner: self.owner, ty: EarlyBinder::bind(ty) }
+        // NOTE: `ty` is derived from `self.ty`, and we assume that the latter already had its
+        // aliases set to non-rigid by `EarlyBinder::bind` during the creation of `self`. Thus, we
+        // use `bind_no_rigid_aliases` here.
+        Type { owner: self.owner, ty: EarlyBinder::bind_no_rigid_aliases(ty) }
     }
 
     /// Visits every type, including generic arguments, in this type. `callback` is called with type
@@ -5740,7 +5771,10 @@ impl<'db> Type<'db> {
                     return;
                 }
 
-                (self.callback)(Type { owner: self.owner, ty: EarlyBinder::bind(ty) });
+                (self.callback)(Type {
+                    owner: self.owner,
+                    ty: EarlyBinder::bind(DbInterner::new_no_crate(self.db), ty),
+                });
 
                 if let Some(bounds) = ty.impl_trait_bounds(self.db) {
                     bounds.visit_with(self);

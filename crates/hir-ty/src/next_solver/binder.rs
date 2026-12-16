@@ -1,20 +1,38 @@
-use hir_def::TraitId;
+use hir_def::{TraitId, TypeAliasId};
 use macros::{TypeFoldable, TypeVisitable};
+use rustc_type_ir::{TypeFoldable, TypeVisitable, set_aliases_to_non_rigid};
 use salsa::SalsaValue;
 
 use crate::next_solver::{
-    Binder, Clauses, DbInterner, EarlyBinder, FnSig, FnSigKind, GenericArg, PolyFnSig,
-    StoredBoundVarKinds, StoredClauses, StoredGenericArg, StoredGenericArgs, StoredTy, StoredTys,
-    TraitRef, Ty,
+    Binder, Clauses, Const, DbInterner, EarlyBinder, FnSig, FnSigKind, GenericArg, GenericArgs,
+    PolyFnSig, StoredBoundVarKinds, StoredClauses, StoredConst, StoredGenericArg,
+    StoredGenericArgs, StoredTy, StoredTys, TraitRef, Ty, storeable::Storeable,
 };
 
+/// This is identical to [`rustc_type_ir::EarlyBinder`]. The reason we use is technical: we can't
+/// store `EarlyBinder` in queries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, SalsaValue)]
 pub struct StoredEarlyBinder<T>(T);
 
 impl<T> StoredEarlyBinder<T> {
     #[inline]
-    pub fn bind(value: T) -> Self {
-        Self(value)
+    pub fn bind<'db>(cx: DbInterner<'db>, value: T) -> StoredEarlyBinder<<T as Storeable>::Stored>
+    where
+        T: TypeFoldable<DbInterner<'db>> + Storeable,
+    {
+        // Instantiation will require normalization.
+        let value = set_aliases_to_non_rigid(cx, value).skip_normalization();
+        StoredEarlyBinder(value.store())
+    }
+
+    #[inline]
+    pub fn bind_no_rigid_aliases<'db>(value: T) -> StoredEarlyBinder<<T as Storeable>::Stored>
+    where
+        T: TypeVisitable<DbInterner<'db>> + Storeable,
+    {
+        use rustc_type_ir::TypeVisitableExt as _;
+        debug_assert!(!value.has_rigid_aliases());
+        StoredEarlyBinder(value.store())
     }
 
     #[inline]
@@ -28,14 +46,27 @@ impl<T> StoredEarlyBinder<T> {
     }
 
     #[inline]
-    pub fn get_with<'db, 'a, R>(&'a self, f: impl FnOnce(&'a T) -> R) -> EarlyBinder<'db, R> {
-        EarlyBinder::bind(f(&self.0))
+    pub fn get_with<'db, 'a, R>(&'a self, f: impl FnOnce(&'a T) -> R) -> EarlyBinder<'db, R>
+    where
+        R: TypeVisitable<DbInterner<'db>>,
+    {
+        // We got rid of rigid aliases inside `T` when `Self::bind` was called, and we trust `f`
+        // not to introduce any new rigid aliases. Worst case we hit the debug assertion inside
+        // `EarlyBinder::bind_no_rigid_aliases`.
+        EarlyBinder::bind_no_rigid_aliases(f(&self.0))
     }
 }
 
 impl StoredEarlyBinder<StoredTy> {
     #[inline]
     pub fn get<'db>(&self) -> EarlyBinder<'db, Ty<'db>> {
+        self.get_with(|it| it.as_ref())
+    }
+}
+
+impl StoredEarlyBinder<StoredConst> {
+    #[inline]
+    pub fn get<'db>(&self) -> EarlyBinder<'db, Const<'db>> {
         self.get_with(|it| it.as_ref())
     }
 }
@@ -65,6 +96,13 @@ impl StoredEarlyBinder<StoredTraitRef> {
     #[inline]
     pub fn get<'db>(&'db self, interner: DbInterner<'db>) -> EarlyBinder<'db, TraitRef<'db>> {
         self.get_with(|it| it.get(interner))
+    }
+}
+
+impl StoredEarlyBinder<StoredAssocTypeRef> {
+    #[inline]
+    pub fn get<'db>(&'db self) -> EarlyBinder<'db, AssocTypeRef<'db>> {
+        self.get_with(|it| it.get())
     }
 }
 
@@ -103,7 +141,13 @@ impl StoredFnSig {
                 sig.fn_sig_kind.abi(),
                 sig.fn_sig_kind.safety(),
                 sig.fn_sig_kind.c_variadic(),
-            ),
+                sig.fn_sig_kind.splatted(),
+                // this is used by `FnSigKind::new` to check the previous argument, but we know that
+                // the latter is valid (as it comes from an existing `FnSigKind`), so pass a dummy
+                // value
+                usize::MAX,
+            )
+            .expect("we copy an existing `FnSigKind` verbatim, so it should be valid"),
         }
     }
 
@@ -129,5 +173,34 @@ impl StoredTraitRef {
     #[inline]
     pub fn get<'db>(&'db self, interner: DbInterner<'db>) -> TraitRef<'db> {
         TraitRef::new_from_args(interner, self.def_id.into(), self.args.as_ref())
+    }
+}
+
+/// Like [`TraitRef`], but for assoc types
+#[derive(Debug, Clone, PartialEq, Eq, Hash, TypeVisitable, TypeFoldable)]
+pub struct AssocTypeRef<'db> {
+    #[type_visitable(ignore)]
+    pub assoc_type: TypeAliasId,
+    pub args: GenericArgs<'db>,
+}
+
+/// Like [`StoredTraitRef`], but for assoc types
+#[derive(Debug, Clone, PartialEq, Eq, Hash, TypeVisitable, TypeFoldable, SalsaValue)]
+pub struct StoredAssocTypeRef {
+    #[type_visitable(ignore)]
+    pub assoc_type: TypeAliasId,
+    pub args: StoredGenericArgs,
+}
+
+impl StoredAssocTypeRef {
+    #[inline]
+    pub fn new<'db>(assoc_type_ref: AssocTypeRef<'db>) -> Self {
+        let AssocTypeRef { assoc_type, args } = assoc_type_ref;
+        Self { assoc_type, args: args.store() }
+    }
+
+    #[inline]
+    pub fn get<'db>(&'db self) -> AssocTypeRef<'db> {
+        AssocTypeRef { assoc_type: self.assoc_type, args: self.args.as_ref() }
     }
 }

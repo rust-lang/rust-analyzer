@@ -12,7 +12,10 @@ use hir_expand::Lookup;
 use rustc_abi::Size;
 use rustc_apfloat::Float;
 use rustc_ast_ir::Mutability;
-use rustc_type_ir::inherent::{Const as _, GenericArgs as _, IntoKind, Ty as _};
+use rustc_type_ir::{
+    IsRigid,
+    inherent::{Const as _, GenericArgs as _, IntoKind, Ty as _},
+};
 use salsa::SalsaValue;
 
 use crate::{
@@ -22,9 +25,10 @@ use crate::{
     lower::LoweringMode,
     mir::{IsSigned, MirEvalError, MirLowerError, pad16},
     next_solver::{
-        Allocation, Const, ConstKind, Consts, DbInterner, DefaultAny, GenericArgs, ParamConst,
-        ScalarInt, StoredAllocation, StoredEarlyBinder, StoredGenericArgs, Ty, TyKind,
-        UnevaluatedConst, ValTreeKind, default_types,
+        AliasConst, AliasConstKind, Allocation, Const, ConstKind, Consts, DbInterner, DefaultAny,
+        FreeConstAliasId, GeneralConstIdWrapper, GenericArgs, InherentAssocConstId, ParamConst,
+        ScalarInt, StoredAllocation, StoredEarlyBinder, StoredGenericArgs, TraitAssocConstId, Ty,
+        TyKind, ValTreeKind, default_types,
     },
     traits::StoredParamEnvAndCrate,
 };
@@ -212,18 +216,28 @@ pub fn try_const_usize<'db>(db: &'db dyn HirDatabase, c: Const<'db>) -> Option<u
         ConstKind::Infer(_) => None,
         ConstKind::Bound(_, _) => None,
         ConstKind::Placeholder(_) => None,
-        ConstKind::Unevaluated(unevaluated_const) => match unevaluated_const.def.0 {
-            GeneralConstId::ConstId(id) => {
-                let subst = unevaluated_const.args;
+        // Can't be normalized away, and thus can't be evaluated
+        ConstKind::Alias(IsRigid::Yes, _) => None,
+        ConstKind::Alias(IsRigid::No, alias_const) => match alias_const.kind {
+            AliasConstKind::Projection { def_id: TraitAssocConstId(id) }
+            | AliasConstKind::Inherent { def_id: InherentAssocConstId(id) }
+            | AliasConstKind::Free { def_id: FreeConstAliasId(id) }
+            | AliasConstKind::Anon { def_id: GeneralConstIdWrapper(GeneralConstId::ConstId(id)) } =>
+            {
+                let subst = alias_const.args;
                 let ec = db.const_eval(id, subst, None).ok()?;
                 Some(allocation_as_usize(ec))
             }
-            GeneralConstId::StaticId(id) => {
+            AliasConstKind::Anon {
+                def_id: GeneralConstIdWrapper(GeneralConstId::StaticId(id)),
+            } => {
                 let ec = db.const_eval_static(id).ok()?;
                 Some(allocation_as_usize(ec))
             }
-            GeneralConstId::AnonConstId(id) => {
-                let subst = unevaluated_const.args;
+            AliasConstKind::Anon {
+                def_id: GeneralConstIdWrapper(GeneralConstId::AnonConstId(id)),
+            } => {
+                let subst = alias_const.args;
                 let ec = db.anon_const_eval(id, subst, None).ok()?;
                 Some(allocation_as_usize(ec))
             }
@@ -250,18 +264,28 @@ pub fn try_const_isize<'db>(db: &'db dyn HirDatabase, c: Const<'db>) -> Option<i
         ConstKind::Infer(_) => None,
         ConstKind::Bound(_, _) => None,
         ConstKind::Placeholder(_) => None,
-        ConstKind::Unevaluated(unevaluated_const) => match unevaluated_const.def.0 {
-            GeneralConstId::ConstId(id) => {
-                let subst = unevaluated_const.args;
+        // Can't be normalized away, and thus can't be evaluated
+        ConstKind::Alias(IsRigid::Yes, _) => None,
+        ConstKind::Alias(IsRigid::No, alias_const) => match alias_const.kind {
+            AliasConstKind::Projection { def_id: TraitAssocConstId(id) }
+            | AliasConstKind::Inherent { def_id: InherentAssocConstId(id) }
+            | AliasConstKind::Free { def_id: FreeConstAliasId(id) }
+            | AliasConstKind::Anon { def_id: GeneralConstIdWrapper(GeneralConstId::ConstId(id)) } =>
+            {
+                let subst = alias_const.args;
                 let ec = db.const_eval(id, subst, None).ok()?;
                 Some(allocation_as_isize(ec))
             }
-            GeneralConstId::StaticId(id) => {
+            AliasConstKind::Anon {
+                def_id: GeneralConstIdWrapper(GeneralConstId::StaticId(id)),
+            } => {
                 let ec = db.const_eval_static(id).ok()?;
                 Some(allocation_as_isize(ec))
             }
-            GeneralConstId::AnonConstId(id) => {
-                let subst = unevaluated_const.args;
+            AliasConstKind::Anon {
+                def_id: GeneralConstIdWrapper(GeneralConstId::AnonConstId(id)),
+            } => {
+                let subst = alias_const.args;
                 let ec = db.anon_const_eval(id, subst, None).ok()?;
                 Some(allocation_as_isize(ec))
             }
@@ -282,6 +306,7 @@ pub fn try_const_isize<'db>(db: &'db dyn HirDatabase, c: Const<'db>) -> Option<i
 pub(crate) enum CreateConstError<'db> {
     UsedForbiddenParam,
     ResolveToNonConst,
+    ResolveToStatic,
     DoesNotResolve,
     ConstHasGenerics,
     UnderscoreExpr,
@@ -304,27 +329,34 @@ pub(crate) fn path_to_const<'a, 'db>(
         .resolve_path_in_value_ns_fully(db, path, HygieneId::ROOT)
         .ok_or(CreateConstError::DoesNotResolve)?;
     let no_generics = |def| crate::generics::generics(db, def).has_no_params();
-    let konst = match resolution {
-        ValueNs::ConstId(id) if no_generics(id.into()) => GeneralConstId::ConstId(id),
-        ValueNs::StaticId(id) => GeneralConstId::StaticId(id),
-        ValueNs::ConstId(_) => return Err(CreateConstError::ConstHasGenerics),
+    match resolution {
+        ValueNs::ConstId(id) if no_generics(id.into()) => Ok(Const::new_alias(
+            interner,
+        IsRigid::No,
+            AliasConst::new(
+                interner,
+            AliasConstKind::new_from_def_id(interner, id.into()),
+                GenericArgs::empty(),
+            ),
+        )),
+        ValueNs::ConstId(_) => Err(CreateConstError::ConstHasGenerics),
+        ValueNs::StaticId(_) => Err(CreateConstError::ResolveToStatic),
         ValueNs::GenericParam(param) => {
             let index = generics().type_or_const_param_idx(param.into());
             if forbid_params_after.is_some_and(|forbid_after| index >= forbid_after) {
                 return Err(CreateConstError::UsedForbiddenParam);
             }
-            return Ok(Const::new_param(interner, ParamConst { id: param, index }));
+            Ok(Const::new_param(interner, ParamConst { id: param, index }))
         }
+        // FIXME: Don't error on unit structs/variants/`self`, as those are indeed consts
+        ValueNs::ImplSelf(_)
+        | ValueNs::StructId(_)
+        | ValueNs::EnumVariantId(_)
         // These are not valid as consts.
         // FIXME: Report an error?
-        ValueNs::ImplSelf(_)
         | ValueNs::LocalBinding(_)
-        | ValueNs::FunctionId(_)
-        | ValueNs::StructId(_)
-        | ValueNs::EnumVariantId(_) => return Err(CreateConstError::ResolveToNonConst),
-    };
-    let args = GenericArgs::empty();
-    Ok(Const::new_unevaluated(interner, UnevaluatedConst { def: konst.into(), args }))
+        | ValueNs::FunctionId(_) => Err(CreateConstError::ResolveToNonConst),
+    }
 }
 
 /// `forbid_params_after` and `allow_anon_const_using_generic_params` fill a similar role, but are not the same.
@@ -374,7 +406,9 @@ pub(crate) fn create_anon_const<'a, 'db>(
                 path_to_const(interner.db, resolver, generics, forbid_params_after, path)
                 && !matches!(
                     konst,
-                    Err(CreateConstError::DoesNotResolve | CreateConstError::ConstHasGenerics)
+                    Err(CreateConstError::DoesNotResolve
+                        | CreateConstError::ConstHasGenerics
+                        | CreateConstError::ResolveToStatic)
                 ) =>
         {
             konst
@@ -389,7 +423,7 @@ pub(crate) fn create_anon_const<'a, 'db>(
                 AnonConstLoc {
                     owner,
                     expr: expr_id,
-                    ty: StoredEarlyBinder::bind(expected_ty.store()),
+                    ty: StoredEarlyBinder::bind(interner, expected_ty),
                     allow_using_generic_params: allow_anon_const_using_generic_params,
                 },
                 token,
@@ -399,9 +433,15 @@ pub(crate) fn create_anon_const<'a, 'db>(
             } else {
                 GenericArgs::empty()
             };
-            Ok(Const::new_unevaluated(
+            // FIXME: wrap in `Unnormalized`
+            Ok(Const::new_alias(
                 interner,
-                UnevaluatedConst { def: GeneralConstId::AnonConstId(konst).into(), args },
+                IsRigid::No,
+                AliasConst::new(
+                    interner,
+                    AliasConstKind::Anon { def_id: GeneralConstId::AnonConstId(konst).into() },
+                    args,
+                ),
             ))
         }
     }

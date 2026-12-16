@@ -26,12 +26,15 @@ use hir_def::{
 use rustc_abi::ExternAbi;
 use rustc_index::bit_set::DenseBitSet;
 use rustc_type_ir::{
-    AliasTy, BoundVar, CoroutineWitnessTypes, DebruijnIndex, EarlyBinder, FlagComputation, Flags,
-    FnSigKind, GenericArgKind, GenericTypeVisitable, ImplPolarity, InferTy, Interner, TraitRef,
+    BoundVar, CoroutineWitnessTypes, DebruijnIndex, EarlyBinder, FlagComputation, Flags, FnSigKind,
+    GenericArgKind, GenericTypeVisitable, ImplPolarity, InferTy, Interner, IsRigid, TraitRef,
     TypeFlags, TypeVisitableExt, Variance, VisitorResult,
     error::TypeError,
     fast_reject,
-    inherent::{self, Const as _, GenericsOf, IntoKind, SliceLike as _, Span as _, Ty as _},
+    inherent::{
+        self, Const as _, GenericArgs as _, GenericsOf, IntoKind, SliceLike as _, Span as _,
+        Ty as _,
+    },
     lang_items::{SolverAdtLangItem, SolverProjectionLangItem, SolverTraitLangItem},
     solve::{AdtDestructorKind, SizedTraitKind},
     try_visit,
@@ -43,14 +46,14 @@ use crate::{
     lower::GenericPredicates,
     method_resolution::TraitImpls,
     next_solver::{
-        AdtIdWrapper, AliasTermKind, AliasTyKind, AnyImplId, BoundConst, CallableIdWrapper,
-        CanonicalVarKind, ClosureIdWrapper, Consts, CoroutineClosureIdWrapper, CoroutineIdWrapper,
-        Ctor, FnSig, FreeConstAliasId, FreeTermAliasId, FreeTyAliasId, FxIndexMap,
-        GeneralConstIdWrapper, ImplOrTraitAssocConstId, ImplOrTraitAssocTermId,
-        ImplOrTraitAssocTyId, InherentAssocConstId, InherentAssocTermId, InherentAssocTyId,
-        LateParamRegion, OpaqueTyIdWrapper, OpaqueTypeKey, RegionAssumptions, ScalarInt,
-        SimplifiedType, SolverContext, SolverDefIds, TermId, TraitAssocConstId, TraitAssocTermId,
-        TraitAssocTyId, TraitIdWrapper, TypeAliasIdWrapper, UnevaluatedConst,
+        AdtIdWrapper, AliasConst, AliasConstKind, AliasTermKind, AliasTyKind, AnyImplId,
+        BoundConst, CallableIdWrapper, CanonicalVarKind, ClosureIdWrapper, Consts,
+        CoroutineClosureIdWrapper, CoroutineIdWrapper, Ctor, FnSig, FreeConstAliasId,
+        FreeTermAliasId, FreeTyAliasId, FxIndexMap, GeneralConstIdWrapper, ImplOrTraitAssocConstId,
+        ImplOrTraitAssocTermId, ImplOrTraitAssocTyId, InherentAssocConstId, InherentAssocTermId,
+        InherentAssocTyId, LateParamRegion, OpaqueTyIdWrapper, OpaqueTypeKey, RegionAssumptions,
+        ScalarInt, SimplifiedType, SolverContext, SolverDefIds, TermId, TraitAssocConstId,
+        TraitAssocTermId, TraitAssocTyId, TraitIdWrapper, TypeAliasIdWrapper,
         util::{ItemBounds, impl_super_outlives},
     },
 };
@@ -236,6 +239,15 @@ macro_rules! impl_stored_interned_slice {
                 $stored_name::new(self)
             }
         }
+
+        impl hir_ty::next_solver::storeable::Storeable for $name<'_> {
+            type Stored = $stored_name;
+
+            #[inline]
+            fn store(self) -> $stored_name {
+                $stored_name::new(self)
+            }
+        }
     };
 }
 pub(crate) use impl_stored_interned_slice;
@@ -329,6 +341,15 @@ macro_rules! impl_stored_interned {
         impl $name<'_> {
             #[inline]
             pub fn store(self) -> $stored_name {
+                $stored_name::new(self)
+            }
+        }
+
+        impl hir_ty::next_solver::storeable::Storeable for $name<'_> {
+            type Stored = $stored_name;
+
+            #[inline]
+            fn store(self) -> $stored_name {
                 $stored_name::new(self)
             }
         }
@@ -640,7 +661,7 @@ impl<'db> inherent::AdtDef<DbInterner<'db>> for AdtDef {
             ),
         };
 
-        EarlyBinder::bind(tys)
+        EarlyBinder::bind_iter(tys)
     }
 
     fn sizedness_constraint(
@@ -884,7 +905,7 @@ impl<'db> Interner for DbInterner<'db> {
     type CoroutineId = CoroutineIdWrapper<'db>;
     type AdtId = AdtIdWrapper;
     type ImplId = AnyImplId;
-    type UnevaluatedConstId = GeneralConstIdWrapper<'db>;
+    type AnonConstId = GeneralConstIdWrapper<'db>;
     type TraitAssocTyId = TraitAssocTyId;
     type TraitAssocConstId = TraitAssocConstId;
     type TraitAssocTermId = TraitAssocTermId;
@@ -1092,6 +1113,11 @@ impl<'db> Interner for DbInterner<'db> {
                 };
                 self.db.value_ty(id).expect("`SolverDefId::Ctor` should have a function-like ctor")
             }
+            SolverDefId::ConstId(id) => self.db.type_for_const(id),
+            SolverDefId::StaticId(id) => self.db.type_for_static(id),
+            // TODO: add `AnonConstId` to `ValueTyDefId` and then move this impl into `.value_ty()`?
+            // or add a `HirDatabase::type_for_anon_const` query?
+            SolverDefId::AnonConstId(id) => id.loc(self.db).ty.get(),
             _ => panic!("Unexpected def_id `{def_id:?}` provided for `type_of`"),
         }
     }
@@ -1116,16 +1142,19 @@ impl<'db> Interner for DbInterner<'db> {
                 }
                 _ => AliasTermKind::FreeTy { def_id: type_alias.into() },
             },
-            // rustc creates an `AnonConst` for consts, and evaluates them with CTFE (normalizing projections
-            // via selection, similar to ours `find_matching_impl()`, and not with the trait solver), so mimic it.
-            SolverDefId::ConstId(def_id) => {
-                AliasTermKind::UnevaluatedConst { def_id: GeneralConstIdWrapper(def_id.into()) }
-            }
-            SolverDefId::StaticId(def_id) => {
-                AliasTermKind::UnevaluatedConst { def_id: GeneralConstIdWrapper(def_id.into()) }
-            }
+            SolverDefId::ConstId(def_id) => match def_id.loc(self.db).container {
+                ItemContainerId::ImplId(impl_)
+                    if ImplSignature::of(self.db, impl_).target_trait.is_none() =>
+                {
+                    AliasTermKind::InherentConst { def_id: def_id.into() }
+                }
+                ItemContainerId::TraitId(_) | ItemContainerId::ImplId(_) => {
+                    AliasTermKind::ProjectionConst { def_id: def_id.into() }
+                }
+                _ => AliasTermKind::FreeConst { def_id: def_id.into() },
+            },
             SolverDefId::AnonConstId(def_id) => {
-                AliasTermKind::UnevaluatedConst { def_id: GeneralConstIdWrapper(def_id.into()) }
+                AliasTermKind::AnonConst { def_id: GeneralConstIdWrapper(def_id.into()) }
             }
             _ => unimplemented!("Unexpected alias: {:?}", def_id),
         }
@@ -1228,6 +1257,10 @@ impl<'db> Interner for DbInterner<'db> {
         false
     }
 
+    fn renormalize_rigid_aliases(self) -> bool {
+        false // a feature only set by rustc, see https://github.com/rust-lang/rust/pull/156742
+    }
+
     fn fn_sig(
         self,
         def_id: Self::FunctionId,
@@ -1326,11 +1359,14 @@ impl<'db> Interner for DbInterner<'db> {
         self,
         def_id: Self::DefId,
     ) -> EarlyBinder<Self, impl IntoIterator<Item = (Self::Clause, Self::Span)>> {
+        /// Check if `ty` is a (possibly nested) projection of `Self`,
+        /// e.g. `<<Self as TraitA>::AssocB as TraitB>::AssocB`
         fn is_ty_assoc_of_self(ty: Ty<'_>) -> bool {
             // FIXME: Is this correct wrt. combined kind of assoc type bounds, i.e. `where Self::Assoc: Trait<Assoc2: Trait>`
             // wrt. `Assoc2`, which we should exclude?
-            if let TyKind::Alias(alias @ AliasTy { kind: AliasTyKind::Projection { .. }, .. }) =
-                ty.kind()
+            // NOTE: don't care about rigidity, as we just extract the projectee
+            if let TyKind::Alias(_, alias) = ty.kind()
+                && let AliasTyKind::Projection { .. } = alias.kind
             {
                 is_ty_assoc_of_self(alias.self_ty())
             } else {
@@ -1347,7 +1383,7 @@ impl<'db> Interner for DbInterner<'db> {
             .explicit_assoc_types_predicates()
             .skip_binder()
             .filter(|p| is_clause_at_ty(p, is_ty_assoc_of_self));
-        EarlyBinder::bind(non_assoc_types.chain(assoc_types).map(|it| (it, Span::dummy())))
+        EarlyBinder::bind_iter(non_assoc_types.chain(assoc_types).map(|it| (it, Span::dummy())))
     }
 
     fn impl_super_outlives(
@@ -1365,7 +1401,6 @@ impl<'db> Interner for DbInterner<'db> {
         bounds.map_bound(|it| it.iter().copied())
     }
 
-    #[expect(unreachable_code)]
     fn const_conditions(
         self,
         _def_id: Self::DefId,
@@ -1373,7 +1408,7 @@ impl<'db> Interner for DbInterner<'db> {
         Self,
         impl IntoIterator<Item = rustc_type_ir::Binder<Self, rustc_type_ir::TraitRef<Self>>>,
     > {
-        EarlyBinder::bind([unimplemented!()])
+        EarlyBinder::bind_no_rigid_aliases(None)
     }
 
     fn has_target_features(self, _def_id: Self::FunctionId) -> bool {
@@ -1884,7 +1919,7 @@ impl<'db> Interner for DbInterner<'db> {
         impl IntoIterator<Item = rustc_type_ir::Binder<Self, rustc_type_ir::TraitRef<Self>>>,
     > {
         // FIXME(next-solver)
-        EarlyBinder::bind([])
+        EarlyBinder::bind_no_rigid_aliases(None)
     }
 
     fn fn_is_const(self, id: Self::FunctionId) -> bool {
@@ -1923,7 +1958,7 @@ impl<'db> Interner for DbInterner<'db> {
         };
         match hidden_type {
             Some(hidden_type) => hidden_type.get(),
-            None => EarlyBinder::bind(Ty::new_error(self, ErrorGuaranteed)),
+            None => EarlyBinder::bind(self, Ty::new_error(self, ErrorGuaranteed)),
         }
     }
 
@@ -1932,10 +1967,13 @@ impl<'db> Interner for DbInterner<'db> {
         _def_id: Self::CoroutineId,
     ) -> EarlyBinder<Self, Binder<'db, CoroutineWitnessTypes<Self>>> {
         // FIXME: Actually implement this.
-        EarlyBinder::bind(Binder::dummy(CoroutineWitnessTypes {
-            types: Tys::default(),
-            assumptions: RegionAssumptions::default(),
-        }))
+        EarlyBinder::bind(
+            self,
+            Binder::dummy(CoroutineWitnessTypes {
+                types: Tys::default(),
+                assumptions: RegionAssumptions::default(),
+            }),
+        )
     }
 
     fn is_default_trait(self, def_id: Self::TraitId) -> bool {
@@ -1994,15 +2032,18 @@ impl<'db> Interner for DbInterner<'db> {
     }
 
     fn const_of_item(self, def_id: Self::DefId) -> rustc_type_ir::EarlyBinder<Self, Self::Const> {
-        let id = match def_id {
-            SolverDefId::StaticId(id) => id.into(),
-            SolverDefId::ConstId(id) => id.into(),
-            _ => unreachable!(),
-        };
-        EarlyBinder::bind(Const::new_unevaluated(
+        EarlyBinder::bind(
             self,
-            UnevaluatedConst { def: GeneralConstIdWrapper(id), args: GenericArgs::empty() },
-        ))
+            Const::new_alias(
+                self,
+                IsRigid::No,
+                AliasConst::new(
+                    self,
+                    self.alias_const_kind_from_def_id(def_id),
+                    GenericArgs::identity_for_item(self, def_id),
+                ),
+            ),
+        )
     }
 
     fn anon_const_kind(self, _def_id: Self::DefId) -> rustc_type_ir::AnonConstKind {
@@ -2010,21 +2051,28 @@ impl<'db> Interner for DbInterner<'db> {
         rustc_type_ir::AnonConstKind::GCE
     }
 
-    fn alias_ty_kind_from_def_id(self, def_id: Self::DefId) -> AliasTyKind<'db> {
+    fn def_span(self, _def_id: Self::DefId) -> Span {
+        // TODO
+        Span::Dummy
+    }
+
+    fn alias_const_kind_from_def_id(self, def_id: Self::DefId) -> AliasConstKind<'db> {
         match def_id {
-            SolverDefId::TypeAliasId(type_alias) => match type_alias.loc(self.db).container {
-                ItemContainerId::ExternBlockId(_) | ItemContainerId::ModuleId(_) => {
-                    AliasTyKind::Free { def_id: type_alias.into() }
+            SolverDefId::ConstId(def_id) => match def_id.loc(self.db).container {
+                ItemContainerId::ImplId(impl_)
+                    if ImplSignature::of(self.db, impl_).target_trait.is_none() =>
+                {
+                    AliasConstKind::Inherent { def_id: def_id.into() }
                 }
-                ItemContainerId::ImplId(_) => AliasTyKind::Inherent { def_id: type_alias.into() },
-                ItemContainerId::TraitId(_) => {
-                    AliasTyKind::Projection { def_id: type_alias.into() }
+                ItemContainerId::TraitId(_) | ItemContainerId::ImplId(_) => {
+                    AliasConstKind::Projection { def_id: def_id.into() }
                 }
+                _ => AliasConstKind::Free { def_id: def_id.into() },
             },
-            SolverDefId::InternedOpaqueTyId(def_id) => {
-                AliasTyKind::Opaque { def_id: def_id.into() }
+            SolverDefId::AnonConstId(def_id) => {
+                AliasConstKind::Anon { def_id: GeneralConstIdWrapper(def_id.into()) }
             }
-            _ => unreachable!(),
+            kind => panic!("unexpected SolverDefId in AliasConst: {kind:?}"),
         }
     }
 
@@ -2123,7 +2171,10 @@ impl<'db> DbInterner<'db> {
             inputs_and_output: Tys::new_from_iter(
                 inputs.into_iter().chain(std::iter::once(output)),
             ),
-            fn_sig_kind: FnSigKind::new(abi, safety, c_variadic),
+            fn_sig_kind: FnSigKind::default()
+                .set_abi(abi)
+                .set_safety(safety)
+                .set_c_variadic(c_variadic),
         }
     }
 

@@ -132,11 +132,10 @@ pub fn impl_trait<'db>(
                 loc.adt,
                 GenericArgs::identity_for_item(interner, loc.adt.into()),
             );
-            EarlyBinder::bind(TraitRef::new_from_args(
+            EarlyBinder::bind(
                 interner,
-                trait_id.into(),
-                trait_args(loc.trait_, self_ty),
-            ))
+                TraitRef::new_from_args(interner, trait_id.into(), trait_args(loc.trait_, self_ty)),
+            )
         }
         BuiltinDeriveImplTrait::CoerceUnsized | BuiltinDeriveImplTrait::DispatchFromDyn => {
             let generic_params = GenericParams::of(db, loc.adt.into());
@@ -147,15 +146,17 @@ pub fn impl_trait<'db>(
                 coerce_pointee_params(interner, loc, generic_params, trait_id)
             else {
                 // Malformed derive.
-                return EarlyBinder::bind(TraitRef::new(
+                return EarlyBinder::bind(
                     interner,
-                    trait_id.into(),
-                    [self_ty, self_ty],
-                ));
+                    TraitRef::new(interner, trait_id.into(), [self_ty, self_ty]),
+                );
             };
             let changed_args = replace_pointee(interner, pointee_param_idx, new_param_ty, args);
             let changed_self_ty = Ty::new_adt(interner, loc.adt, changed_args);
-            EarlyBinder::bind(TraitRef::new(interner, trait_id.into(), [self_ty, changed_self_ty]))
+            EarlyBinder::bind(
+                interner,
+                TraitRef::new(interner, trait_id.into(), [self_ty, changed_self_ty]),
+            )
         }
     }
 }
@@ -166,7 +167,7 @@ pub fn impl_super_outlives<'db>(
     _id: BuiltinDeriveImplId,
 ) -> EarlyBinder<'db, &'db [Clause<'db>]> {
     // Currently no builtin-derived traits have super outlive bounds.
-    EarlyBinder::bind(&[])
+    EarlyBinder::bind_no_rigid_aliases(&[])
 }
 
 #[salsa::tracked(returns(ref))]
@@ -191,12 +192,12 @@ pub fn predicates(db: &dyn HirDatabase, impl_: BuiltinDeriveImplId) -> GenericPr
             simple_trait_predicates(interner, loc, generic_params, adt_predicates, trait_id)
         }
         BuiltinDeriveImplTrait::Reborrow => {
-            explicit_own_predicates(adt_predicates.own_explicit_predicates())
+            explicit_own_predicates(interner, adt_predicates.own_explicit_predicates())
         }
         BuiltinDeriveImplTrait::Default => {
             if matches!(loc.adt, AdtId::EnumId(_)) {
                 // Enums don't have extra bounds.
-                explicit_own_predicates(adt_predicates.own_explicit_predicates())
+                explicit_own_predicates(interner, adt_predicates.own_explicit_predicates())
             } else {
                 simple_trait_predicates(interner, loc, generic_params, adt_predicates, trait_id)
             }
@@ -206,9 +207,9 @@ pub fn predicates(db: &dyn HirDatabase, impl_: BuiltinDeriveImplId) -> GenericPr
                 coerce_pointee_params(interner, loc, generic_params, trait_id)
             else {
                 // Malformed derive.
-                return GenericPredicates::from_explicit_own_predicates(StoredEarlyBinder::bind(
-                    Clauses::empty().store(),
-                ));
+                return GenericPredicates::from_explicit_own_predicates(
+                    StoredEarlyBinder::bind_no_rigid_aliases(Clauses::empty()),
+                );
             };
             let duplicated_bounds =
                 adt_predicates.explicit_predicates().iter_identity().filter_map(|pred| {
@@ -229,6 +230,7 @@ pub fn predicates(db: &dyn HirDatabase, impl_: BuiltinDeriveImplId) -> GenericPr
                     .upcast(interner)
             });
             GenericPredicates::from_explicit_own_predicates(StoredEarlyBinder::bind(
+                interner,
                 Clauses::new_from_iter(
                     adt_predicates
                         .explicit_predicates()
@@ -236,18 +238,19 @@ pub fn predicates(db: &dyn HirDatabase, impl_: BuiltinDeriveImplId) -> GenericPr
                         .map(Unnormalized::skip_norm_wip)
                         .chain(duplicated_bounds)
                         .chain(unsize_bound),
-                )
-                .store(),
+                ),
             ))
         }
     }
 }
 
 fn explicit_own_predicates<'db>(
+    interner: DbInterner<'db>,
     predicates: EarlyBinder<'db, impl Iterator<Item = Clause<'db>>>,
 ) -> GenericPredicates {
     GenericPredicates::from_explicit_own_predicates(StoredEarlyBinder::bind(
-        Clauses::new_from_iter(predicates.skip_binder()).store(),
+        interner,
+        Clauses::new_from_iter(predicates.skip_binder()),
     ))
 }
 
@@ -338,6 +341,7 @@ fn simple_trait_predicates<'db>(
         }
     }
     GenericPredicates::from_explicit_own_predicates(StoredEarlyBinder::bind(
+        interner,
         Clauses::new_from_iter(
             adt_predicates
                 .explicit_predicates()
@@ -345,8 +349,7 @@ fn simple_trait_predicates<'db>(
                 .map(Unnormalized::skip_norm_wip)
                 .chain(extra_predicates)
                 .chain(assoc_type_bounds),
-        )
-        .store(),
+        ),
     ))
 }
 
@@ -372,7 +375,7 @@ fn extend_assoc_type_bounds<'db>(
             if !t.has_type_flags(TypeFlags::HAS_TY_PROJECTION) {
                 return;
             }
-            if let TyKind::Alias(alias @ AliasTy { kind: AliasTyKind::Projection { .. }, .. }) =
+            if let TyKind::Alias(_, alias @ AliasTy { kind: AliasTyKind::Projection { .. }, .. }) =
                 t.kind()
                 && let TyKind::Param(_) = alias.self_ty().kind()
             {

@@ -4273,6 +4273,9 @@ fn gats_with_dyn() {
     // This test is here to keep track of how we infer things despite traits with GATs being not
     // object-safe currently.
     // FIXME: reconsider how to treat these invalid types.
+    // FIXME(next-solver): incorporate https://github.com/rust-lang/rust/pull/167695;
+    // then, this should become `'v.get::<i32>()': <{unknown} as Trait>::Assoc<i32>`.
+    // See https://github.com/rust-lang/rust-analyzer/pull/23702#issuecomment-7768697189.
     check_infer_with_mismatches(
         r#"
 //- minicore: deref
@@ -4291,7 +4294,7 @@ fn f<'a>(v: &dyn Trait<Assoc<i32> = &'a i32>) {
             127..128 'v': &'? (dyn Trait<Assoc<i32> = &'_ i32> + 'static)
             164..195 '{     ...f(); }': ()
             170..171 'v': &'? (dyn Trait<Assoc<i32> = &'_ i32> + 'static)
-            170..184 'v.get::<i32>()': <{unknown} as Trait>::Assoc<i32>
+            170..184 'v.get::<i32>()': {unknown}
             170..192 'v.get:...eref()': {unknown}
         "#]],
     );
@@ -5012,8 +5015,6 @@ fn main() {
     );
 }
 
-// FIXME(next-solver): Was `<D as Deserializer<'de>>::Error` but now getting error lifetime.
-// This might be fixed once we migrate into next-solver fully without chalk-ir in lowering.
 #[test]
 fn new_solver_crash_1() {
     check_infer(
@@ -5030,7 +5031,7 @@ where
 "#,
         expect![[r#"
             84..86 'de': D
-            135..138 '{ }': ()
+            135..138 '{ }': <D as Deserializer<'de>>::Error
         "#]],
     );
 }

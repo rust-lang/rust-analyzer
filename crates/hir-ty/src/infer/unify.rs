@@ -6,7 +6,7 @@ use base_db::Crate;
 use hir_def::{GenericParamId, TraitId};
 use rustc_hash::FxHashSet;
 use rustc_type_ir::{
-    TyVid, TypeFoldable, TypeVisitableExt,
+    IsRigid, TyVid, TypeFoldable, TypeVisitableExt,
     inherent::{Const as _, GenericArg as _, IntoKind, Ty as _},
     solve::Certainty,
 };
@@ -391,7 +391,7 @@ impl<'db> InferenceTable<'db> {
     ) -> Const<'db> {
         let ct = self.resolve_vars_with_obligations(ct);
 
-        if let ConstKind::Unevaluated(..) = ct.kind() {
+        if let ConstKind::Alias(IsRigid::No, ..) = ct.kind() {
             let result = self
                 .infer_ctxt
                 .at(&ObligationCause::new(sp), self.param_env)
@@ -541,7 +541,7 @@ pub(super) mod resolve_completely {
         infer::unify::InferenceTable,
         next_solver::{
             Const, ConstKind, DbInterner, DefaultAny, GenericArg, Goal, Predicate, Region, Term,
-            TermKind, Ty, TyKind,
+            TermKind, Ty, TyKind, Unnormalized,
             infer::{resolve::ReplaceInferWithError, traits::ObligationCause},
             normalize::deeply_normalize_with_skipped_universes_and_ambiguous_coroutine_goals,
         },
@@ -782,7 +782,9 @@ pub(super) mod resolve_completely {
                 let at = self.ctx.table.at(&cause);
                 let universes = vec![None; outer_exclusive_binder(value).as_usize()];
                 match deeply_normalize_with_skipped_universes_and_ambiguous_coroutine_goals(
-                    at, value, universes,
+                    at,
+                    Unnormalized::new_wip(value),
+                    universes,
                 ) {
                     Ok((value, goals)) => {
                         self.nested_goals.extend(goals);

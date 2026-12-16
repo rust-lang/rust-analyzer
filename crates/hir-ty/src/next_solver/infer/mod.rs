@@ -15,9 +15,7 @@ use rustc_type_ir::{
     IntVarValue, IntVid, OutlivesPredicate, RegionVid, TermKind, TyVid, TypeFoldable, TypeFolder,
     TypeSuperFoldable, TypeVisitableExt, UniverseIndex,
     error::{ExpectedFound, TypeError},
-    inherent::{
-        Const as _, GenericArg as _, GenericArgs as _, IntoKind, SliceLike, Term as _, Ty as _,
-    },
+    inherent::{Const as _, GenericArg as _, GenericArgs as _, IntoKind, Term as _, Ty as _},
 };
 use rustc_type_ir::{
     Upcast,
@@ -28,12 +26,12 @@ use tracing::{debug, instrument};
 use traits::{ObligationCause, PredicateObligations};
 use unify_key::{ConstVariableValue, ConstVidKey};
 
-pub use crate::next_solver::infer::traits::ObligationInspector;
+pub use crate::next_solver::infer::traits::{Normalized, ObligationInspector};
 use crate::{
     Span,
     next_solver::{
-        ArgOutlivesPredicate, BoundConst, BoundRegion, BoundTy, BoundVariableKind, Goal, Predicate,
-        SolverContext, TypingEnv,
+        AliasTermKind, ArgOutlivesPredicate, BoundConst, BoundRegion, BoundTy, BoundVariableKind,
+        Goal, Predicate, SolverContext, TypingEnv,
         fold::BoundVarReplacerDelegate,
         infer::{at::ToTrace, select::EvaluationResult, traits::PredicateObligation},
         obligation_ctxt::ObligationCtxt,
@@ -802,10 +800,16 @@ impl<'db> InferCtxt<'db> {
         Region::new_var(self.interner, region_var)
     }
 
-    pub fn next_term_var_of_kind(&self, term: Term<'db>, span: Span) -> Term<'db> {
-        match term.kind() {
-            TermKind::Ty(_) => self.next_ty_var(span).into(),
-            TermKind::Const(_) => self.next_const_var(span).into(),
+    pub fn next_term_var_of_alias_kind(&self, alias_term: AliasTerm<'db>, span: Span) -> Term<'db> {
+        match alias_term.kind {
+            AliasTermKind::ProjectionTy { .. }
+            | AliasTermKind::InherentTy { .. }
+            | AliasTermKind::OpaqueTy { .. }
+            | AliasTermKind::FreeTy { .. } => self.next_ty_var(span).into(),
+            AliasTermKind::FreeConst { .. }
+            | AliasTermKind::InherentConst { .. }
+            | AliasTermKind::AnonConst { .. }
+            | AliasTermKind::ProjectionConst { .. } => self.next_const_var(span).into(),
         }
     }
 
@@ -910,18 +914,6 @@ impl<'db> InferCtxt<'db> {
         })
     }
 
-    #[inline(always)]
-    pub fn can_define_opaque_ty(&self, id: impl Into<SolverDefId<'db>>) -> bool {
-        match self.typing_mode_raw().assert_not_erased() {
-            TypingMode::Analysis { defining_opaque_types_and_generators } => {
-                defining_opaque_types_and_generators.contains(&id.into())
-            }
-            TypingMode::Coherence | TypingMode::PostAnalysis => false,
-            TypingMode::Borrowck { defining_opaque_types: _ } => unimplemented!(),
-            TypingMode::PostBorrowckAnalysis { defined_opaque_types: _ } => unimplemented!(),
-        }
-    }
-
     /// If `TyVar(vid)` resolves to a type, return that type. Else, return the
     /// universe index of `TyVar(vid)`.
     pub fn try_resolve_ty_var(&self, vid: TyVid) -> Result<Ty<'db>, UniverseIndex> {
@@ -990,7 +982,7 @@ impl<'db> InferCtxt<'db> {
             ConstKind::Param(_)
             | ConstKind::Bound(_, _)
             | ConstKind::Placeholder(_)
-            | ConstKind::Unevaluated(_)
+            | ConstKind::Alias(_, _)
             | ConstKind::Value(_)
             | ConstKind::Error(_)
             | ConstKind::Expr(_) => ct,

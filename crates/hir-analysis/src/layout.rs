@@ -429,7 +429,7 @@ fn extract_const_value<'db>(ct: Const<'db>) -> Result<ValueConst<'db>, LayoutErr
         ConstKind::Value(cv) => Ok(cv),
         ConstKind::Param(_)
         | ConstKind::Expr(_)
-        | ConstKind::Unevaluated(_)
+        | ConstKind::Alias(..)
         | ConstKind::Infer(_)
         | ConstKind::Bound(..)
         | ConstKind::Placeholder(_) => {

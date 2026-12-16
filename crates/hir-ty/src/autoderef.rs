@@ -8,7 +8,10 @@
 use std::fmt;
 
 use hir_def::{TraitId, TypeAliasId};
-use rustc_type_ir::inherent::{IntoKind, Ty as _};
+use rustc_type_ir::{
+    IsRigid,
+    inherent::{IntoKind, Ty as _},
+};
 use tracing::debug;
 
 use crate::{
@@ -357,7 +360,7 @@ where
         let (normalized_ty, obligations) = structurally_normalize_ty(
             self.infcx(),
             self.param_env(),
-            Ty::new_projection(interner, trait_target.into(), [ty]),
+            Ty::new_projection(interner, IsRigid::No, trait_target.into(), [ty]),
             self.span,
         )?;
         debug!("overloaded_deref_ty({:?}) = ({:?}, {:?})", ty, normalized_ty, obligations);

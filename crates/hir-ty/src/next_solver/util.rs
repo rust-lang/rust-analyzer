@@ -541,7 +541,8 @@ impl ItemBounds {
 
         let non_self_bounds_start = self_bounds.len() as u32;
         let bounds = StoredEarlyBinder::bind(
-            Clauses::new_from_iter(self_bounds.iter().copied().chain(non_self_bounds)).store(),
+            interner,
+            Clauses::new_from_iter(self_bounds.iter().copied().chain(non_self_bounds)),
         );
 
         ItemBounds { bounds, non_self_bounds_start }
@@ -564,7 +565,7 @@ pub(crate) fn impl_super_outlives(
             )
         })
     });
-    StoredEarlyBinder::bind(Clauses::new_from_iter(result.skip_binder()).store())
+    StoredEarlyBinder::bind(interner, Clauses::new_from_iter(result.skip_binder()))
 }
 
 pub struct ContainsTypeErrors;

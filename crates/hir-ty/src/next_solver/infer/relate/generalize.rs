@@ -4,11 +4,11 @@ use std::mem;
 
 use rustc_hash::FxHashMap;
 use rustc_type_ir::error::TypeError;
-use rustc_type_ir::inherent::{Const as _, IntoKind, Ty as _};
+use rustc_type_ir::inherent::{Const as _, IntoKind, Term as _, Ty as _};
 use rustc_type_ir::relate::VarianceDiagInfo;
 use rustc_type_ir::{
-    AliasRelationDirection, ConstVid, InferConst, InferCtxtLike, InferTy, RegionKind, TermKind,
-    TyVid, UniverseIndex, Variance,
+    AliasRelationDirection, ConstVid, InferConst, InferCtxtLike, InferTy, IsRigid, RegionKind,
+    TermKind, TyVid, UniverseIndex, Variance,
 };
 use rustc_type_ir::{Interner, TypeVisitable, TypeVisitableExt};
 use tracing::{debug, instrument, warn};
@@ -19,8 +19,8 @@ use super::{
 use crate::next_solver::infer::{InferCtxt, relate};
 use crate::next_solver::util::MaxUniverse;
 use crate::next_solver::{
-    AliasTy, Binder, ClauseKind, Const, ConstKind, DbInterner, PredicateKind, Region, SolverDefId,
-    Term, Ty, TyKind, TypingMode, UnevaluatedConst,
+    AliasTerm, Binder, ClauseKind, Const, ConstKind, DbInterner, PredicateKind, Region,
+    SolverDefId, Term, Ty, TyKind, TypingMode,
 };
 use crate::next_solver::{GenericArgs, infer::type_variable::TypeVariableValue};
 use crate::{Span, next_solver::infer::unify_key::ConstVariableValue};
@@ -338,20 +338,25 @@ impl<'db> Generalizer<'_, 'db> {
     }
 
     /// Create a new type variable in the universe of the target when
-    /// generalizing an alias. This has to set `has_unconstrained_ty_var`
-    /// if we're currently in a bivariant context.
-    fn next_ty_var_for_alias(&mut self) -> Ty<'db> {
-        self.has_unconstrained_ty_var |= self.ambient_variance == Variance::Bivariant;
-        self.infcx.next_ty_var_in_universe(self.for_universe, self.span)
+    /// generalizing an alias.
+    fn next_var_for_alias_of_kind(&self, alias: AliasTerm<'db>) -> Term<'db> {
+        if alias.kind.is_type() {
+            self.infcx.next_ty_var_in_universe(self.for_universe, self.span).into()
+        } else {
+            self.infcx.next_const_var_in_universe(self.for_universe, self.span).into()
+        }
     }
 
+    /// We only handle potentially normalizable aliases via this method. For rigid alias,
+    /// we always generalize structurally.
+    ///
     /// An occurs check failure inside of an alias does not mean
     /// that the types definitely don't unify. We may be able
     /// to normalize the alias after all.
     ///
-    /// We handle this by lazily equating the alias and generalizing
-    /// it to an inference variable. In the new solver, we always
-    /// generalize to an infer var unless the alias contains escaping
+    /// We handle this by lazily equating the normalizable alias
+    /// and generalizing it to an inference variable. In the new solver,
+    /// we always generalize to an infer var unless the alias contains escaping
     /// bound variables.
     ///
     /// Correctly handling aliases with escaping bound variables is
@@ -363,10 +368,10 @@ impl<'db> Generalizer<'_, 'db> {
     ///   continue generalizing the alias. This ends up pulling down the universe of the
     ///   inference variable and is incomplete in case the alias would normalize to a type
     ///   which does not mention that inference variable.
-    fn generalize_alias_ty(
+    fn generalize_alias_term(
         &mut self,
-        alias: AliasTy<'db>,
-    ) -> Result<Ty<'db>, TypeError<DbInterner<'db>>> {
+        alias: AliasTerm<'db>,
+    ) -> Result<Term<'db>, TypeError<DbInterner<'db>>> {
         // We do not eagerly replace aliases with inference variables if they have
         // escaping bound vars, see the method comment for details. However, when we
         // are inside of an alias with escaping bound vars replacing nested aliases
@@ -374,12 +379,12 @@ impl<'db> Generalizer<'_, 'db> {
         //
         // cc trait-system-refactor-initiative#110
         if !alias.has_escaping_bound_vars() && !self.in_alias {
-            return Ok(self.next_ty_var_for_alias());
+            return Ok(self.next_var_for_alias_of_kind(alias));
         }
 
         let is_nested_alias = mem::replace(&mut self.in_alias, true);
         let result = match self.relate(alias, alias) {
-            Ok(alias) => Ok(alias.to_ty(self.cx())),
+            Ok(alias) => Ok(alias.to_term(self.cx(), IsRigid::No)),
             Err(e) => {
                 if is_nested_alias {
                     return Err(e);
@@ -394,7 +399,7 @@ impl<'db> Generalizer<'_, 'db> {
                     }
 
                     debug!("generalization failure in alias");
-                    Ok(self.next_ty_var_for_alias())
+                    Ok(self.next_var_for_alias_of_kind(alias))
                 }
             }
         };
@@ -555,8 +560,12 @@ impl<'db> TypeRelation<DbInterner<'db>> for Generalizer<'_, 'db> {
                 }
             }
 
-            TyKind::Alias(data) => match self.structurally_relate_aliases {
-                StructurallyRelateAliases::No => self.generalize_alias_ty(data),
+            // We only need to be careful with potentially normalizeable
+            // aliases here. See `generalize_alias_term` for more information.
+            TyKind::Alias(IsRigid::No, data) => match self.structurally_relate_aliases {
+                StructurallyRelateAliases::No => {
+                    self.generalize_alias_term(data.into()).map(|v| v.expect_type())
+                }
                 StructurallyRelateAliases::Yes => relate::structurally_relate_tys(self, t, t),
             },
 
@@ -656,19 +665,16 @@ impl<'db> TypeRelation<DbInterner<'db>> for Generalizer<'_, 'db> {
                     }
                 }
             }
-            // FIXME: Unevaluated constants are also not rigid, so the current
+            // FIXME: Alias consts are also not rigid, so the current
             // approach of always relating them structurally is incomplete.
             //
-            // FIXME: remove this branch once `structurally_relate_consts` is fully
-            // structural.
-            ConstKind::Unevaluated(UnevaluatedConst { def, args }) => {
-                let args = self.relate_with_variance(
-                    Variance::Invariant,
-                    VarianceDiagInfo::default(),
-                    args,
-                    args,
-                )?;
-                Ok(Const::new_unevaluated(self.infcx.interner, UnevaluatedConst { def, args }))
+            // FIXME: replace the `else` branch with
+            // `structurally_relate_consts` once it is fully structural.
+            //
+            // We only need to be careful with potentially normalizeable
+            // aliases here. See `generalize_alias_term` for more information.
+            ConstKind::Alias(IsRigid::No, alias_const) => {
+                self.generalize_alias_term(alias_const.into()).map(|v| v.expect_const())
             }
             ConstKind::Placeholder(placeholder) => {
                 if self.for_universe.can_name(placeholder.universe) {

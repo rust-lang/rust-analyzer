@@ -64,7 +64,7 @@ use crate::{
     },
     next_solver::{
         Binder, BoundRegion, BoundRegionKind, DbInterner, GenericArgs, Region, Ty, TyKind,
-        abi::Safety, infer::traits::ObligationCause, normalize,
+        Unnormalized, abi::Safety, infer::traits::ObligationCause, normalize,
     },
 };
 
@@ -927,6 +927,7 @@ impl<'db> InferenceContext<'db> {
         self.result.closures_data.insert(closure_def_id, closure_data);
     }
 
+    // FIXME: take `Unnormalized<Place>` here
     fn normalize_capture_place(&mut self, span: Span, place: Place) -> Place {
         let place = self.infcx().resolve_vars_if_possible(place);
 
@@ -936,7 +937,7 @@ impl<'db> InferenceContext<'db> {
         let at = self.table.at(&cause);
         match normalize::deeply_normalize_with_skipped_universes_and_ambiguous_coroutine_goals(
             at,
-            place.clone(),
+            Unnormalized::new_wip(place.clone()),
             vec![],
         ) {
             Ok((normalized, goals)) => {

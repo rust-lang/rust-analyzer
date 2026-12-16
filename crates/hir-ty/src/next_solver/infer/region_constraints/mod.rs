@@ -8,7 +8,7 @@ use ena::unify as ut;
 use rustc_hash::FxHashMap;
 use rustc_index::IndexVec;
 use rustc_type_ir::inherent::IntoKind;
-use rustc_type_ir::{RegionKind, RegionVid, UniverseIndex};
+use rustc_type_ir::{IsRigid, RegionKind, RegionVid, UniverseIndex};
 use tracing::{debug, instrument};
 
 use self::CombineMapType::*;
@@ -122,11 +122,11 @@ pub struct Verify<'db> {
     pub bound: VerifyBound<'db>,
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Hash)]
 pub enum GenericKind<'db> {
     Param(ParamTy),
     Placeholder(PlaceholderType<'db>),
-    Alias(AliasTy<'db>),
+    Alias(IsRigid, AliasTy<'db>),
 }
 
 /// Describes the things that some `GenericKind` value `G` is known to
@@ -614,7 +614,8 @@ impl<'db> fmt::Debug for GenericKind<'db> {
         match *self {
             GenericKind::Param(ref p) => write!(f, "{p:?}"),
             GenericKind::Placeholder(ref p) => write!(f, "{p:?}"),
-            GenericKind::Alias(ref p) => write!(f, "{p:?}"),
+            // TODO: mention rigidness in the print output?
+            GenericKind::Alias(_, ref p) => write!(f, "{p:?}"),
         }
     }
 }
@@ -624,7 +625,8 @@ impl<'db> fmt::Display for GenericKind<'db> {
         match *self {
             GenericKind::Param(ref p) => write!(f, "{p:?}"),
             GenericKind::Placeholder(ref p) => write!(f, "{p:?}"),
-            GenericKind::Alias(ref p) => write!(f, "{p}"),
+            // TODO: mention rigidness in the print output?
+            GenericKind::Alias(_, ref p) => write!(f, "{p}"),
         }
     }
 }
@@ -634,7 +636,7 @@ impl<'db> GenericKind<'db> {
         match *self {
             GenericKind::Param(ref p) => (*p).to_ty(interner),
             GenericKind::Placeholder(ref p) => Ty::new_placeholder(interner, *p),
-            GenericKind::Alias(ref p) => (*p).to_ty(interner),
+            GenericKind::Alias(is_rigid, ref p) => (*p).to_ty(interner, is_rigid),
         }
     }
 }

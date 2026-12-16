@@ -46,8 +46,8 @@ use rustc_hash::FxHashSet;
 use rustc_type_ir::{
     AliasTyKind, BoundRegion, BoundRegionKind, BoundTyKind, BoundVar, BoundVarIndexKind,
     DebruijnIndex, ExistentialPredicate, ExistentialProjection, ExistentialTraitRef, FnSig,
-    Interner, OutlivesPredicate, TermKind, TyKind, TypeFoldable, TypeFolder, TypeSuperFoldable,
-    TypeVisitableExt, Upcast, UpcastFrom, elaborate,
+    Interner, IsRigid, OutlivesPredicate, TermKind, TyKind, TypeFoldable, TypeFolder,
+    TypeSuperFoldable, TypeVisitableExt, Upcast, UpcastFrom, elaborate,
     inherent::{
         Clause as _, GenericArg as _, GenericArgs as _, IntoKind as _, Region as _, Ty as _,
     },
@@ -69,13 +69,14 @@ use crate::{
     generics::{Generics, SingleGenerics, generics},
     infer::unify::InferenceTable,
     next_solver::{
-        AliasTy, Binder, BoundConst, BoundExistentialPredicates, BoundTy, BoundVarKinds,
-        BoundVariableKind, Clause, ClauseKind, Clauses, Const, ConstKind, DbInterner, DefaultAny,
-        EarlyBinder, EarlyParamRegion, ErrorGuaranteed, FnSigKind, FxIndexMap, GenericArg,
-        GenericArgKind, GenericArgs, ParamConst, ParamEnv, PatList, Pattern, PolyFnSig, Predicate,
-        Region, RegionKind, StoredClauses, StoredConst, StoredEarlyBinder, StoredGenericArg,
-        StoredGenericArgs, StoredPolyFnSig, StoredTraitRef, StoredTy, TraitPredicate, TraitRef, Ty,
-        Tys, Unnormalized, abi::Safety, default_types, mk_param, util::BottomUpFolder,
+        AliasConstKind, AliasTy, AssocTypeRef, Binder, BoundConst, BoundExistentialPredicates,
+        BoundTy, BoundVarKinds, BoundVariableKind, Clause, ClauseKind, Clauses, Const, ConstKind,
+        DbInterner, DefaultAny, EarlyBinder, EarlyParamRegion, ErrorGuaranteed, FnSigKind,
+        FxIndexMap, GenericArg, GenericArgKind, GenericArgs, ParamConst, ParamEnv, PatList,
+        Pattern, PolyFnSig, Predicate, Region, RegionKind, StoredAssocTypeRef, StoredClauses,
+        StoredConst, StoredEarlyBinder, StoredGenericArg, StoredPolyFnSig, StoredTraitRef,
+        StoredTy, TraitPredicate, TraitRef, Ty, Tys, Unnormalized, abi::Safety, default_types,
+        mk_param, util::BottomUpFolder,
     },
 };
 
@@ -497,8 +498,9 @@ impl<'db, 'a> TyLoweringContext<'db, 'a> {
         );
 
         if let Ok(konst) = konst
-            && let ConstKind::Unevaluated(konst) = konst.kind()
-            && let GeneralConstId::AnonConstId(konst) = konst.def.0
+            && let ConstKind::Alias(_, konst) = konst.kind()
+            && let AliasConstKind::Anon { def_id } = konst.kind
+            && let GeneralConstId::AnonConstId(konst) = def_id.0
         {
             self.defined_anon_consts.push(konst);
         }
@@ -629,7 +631,7 @@ impl<'db, 'a> TyLoweringContext<'db, 'a> {
             }
             TypeRef::Reference(ref_) => {
                 let inner_ty = self.lower_ty(ref_.ty);
-                // FIXME: It should infer the eldided lifetimes instead of stubbing with error
+                // FIXME: It should infer the elided lifetimes instead of stubbing with error
                 let lifetime =
                     ref_.lifetime.map_or(self.types.regions.error, |lr| self.lower_lifetime(lr));
                 Ty::new_ref(interner, lifetime, inner_ty, lower_mutability(ref_.mutability))
@@ -655,7 +657,7 @@ impl<'db, 'a> TyLoweringContext<'db, 'a> {
                             self.impl_trait_mode.opaque_type_data.len() as u32,
                         ));
                         self.impl_trait_mode.opaque_type_data.push(SelfAndAssocBounds {
-                            bounds: StoredEarlyBinder::bind(Clauses::empty().store()),
+                            bounds: StoredEarlyBinder::bind_no_rigid_aliases(Clauses::empty()),
                             assoc_ty_bounds_start: 0,
                         });
 
@@ -720,8 +722,10 @@ impl<'db, 'a> TyLoweringContext<'db, 'a> {
                                 mk_param(interner, index - late_bound_index, param_id)
                             },
                         );
+                        // FIXME: wrap in `Unnormalized`
                         Ty::new_alias(
                             self.interner,
+                            IsRigid::No,
                             AliasTy::new_from_args(
                                 self.interner,
                                 AliasTyKind::Opaque { def_id: opaque_ty_id.into() },
@@ -793,12 +797,11 @@ impl<'db, 'a> TyLoweringContext<'db, 'a> {
             interner,
             Binder::bind_with_vars(
                 FnSig {
-                    fn_sig_kind: FnSigKind::new(
-                        fn_.abi,
-                        if fn_.is_unsafe { Safety::Unsafe } else { Safety::Safe },
-                        fn_.is_varargs,
-                        // FIXME(splat): handle splatted arguments
-                    ),
+                    // FIXME(splat): handle splatted arguments
+                    fn_sig_kind: FnSigKind::default()
+                        .set_abi(fn_.abi)
+                        .set_safety(if fn_.is_unsafe { Safety::Unsafe } else { Safety::Safe })
+                        .set_c_variadic(fn_.is_varargs),
                     inputs_and_output: Tys::new_from_slice(&args),
                 },
                 binder,
@@ -1311,8 +1314,10 @@ impl<'db, 'a> TyLoweringContext<'db, 'a> {
         let interner = self.interner;
         cov_mark::hit!(lower_rpit);
         let args = GenericArgs::identity_for_item(interner, def_id.into());
+        // FIXME: wrap in `Unnormalized`
         let self_ty = Ty::new_alias(
             self.interner,
+            IsRigid::No,
             AliasTy::new_from_args(interner, rustc_type_ir::Opaque { def_id: def_id.into() }, args),
         );
         let prev_is_lowering_impl_trait_bounds =
@@ -1355,7 +1360,7 @@ impl<'db, 'a> TyLoweringContext<'db, 'a> {
 
         self.is_lowering_impl_trait_bounds = prev_is_lowering_impl_trait_bounds;
         SelfAndAssocBounds {
-            bounds: StoredEarlyBinder::bind(Clauses::new_from_slice(&predicates).store()),
+            bounds: StoredEarlyBinder::bind(interner, Clauses::new_from_slice(&predicates)),
             assoc_ty_bounds_start,
         }
     }
@@ -1518,7 +1523,7 @@ pub(crate) fn impl_trait_with_diagnostics<'db>(
     let self_ty = db.impl_self_ty(impl_id).skip_binder();
     let target_trait = impl_data.target_trait?;
     let trait_ref = ctx.lower_trait_ref(target_trait, self_ty)?;
-    Some(TyLoweringResult::from_ctx(StoredEarlyBinder::bind(StoredTraitRef::new(trait_ref)), ctx))
+    Some(TyLoweringResult::from_ctx(StoredEarlyBinder::bind(ctx.interner, trait_ref), ctx))
 }
 
 pub(crate) fn impl_trait_with_diagnostics_cycle_result<'db>(
@@ -1629,12 +1634,13 @@ impl ValueTyDefId {
 pub(crate) fn ty_query<'db>(db: &'db dyn HirDatabase, def: TyDefId) -> EarlyBinder<'db, Ty<'db>> {
     let interner = DbInterner::new_no_crate(db);
     match def {
-        TyDefId::BuiltinType(it) => EarlyBinder::bind(Ty::from_builtin_type(interner, it)),
-        TyDefId::AdtId(it) => EarlyBinder::bind(Ty::new_adt(
+        TyDefId::BuiltinType(it) => {
+            EarlyBinder::bind(interner, Ty::from_builtin_type(interner, it))
+        }
+        TyDefId::AdtId(it) => EarlyBinder::bind(
             interner,
-            it,
-            GenericArgs::identity_for_item(interner, it.into()),
-        )),
+            Ty::new_adt(interner, it, GenericArgs::identity_for_item(interner, it.into())),
+        ),
         TyDefId::TypeAliasId(it) => db.type_for_type_alias_with_diagnostics(it).value.value.get(),
     }
 }
@@ -1643,11 +1649,14 @@ pub(crate) fn ty_query<'db>(db: &'db dyn HirDatabase, def: TyDefId) -> EarlyBind
 /// function body.
 fn type_for_fn<'db>(db: &'db dyn HirDatabase, def: FunctionId) -> EarlyBinder<'db, Ty<'db>> {
     let interner = DbInterner::new_no_crate(db);
-    EarlyBinder::bind(Ty::new_fn_def(
+    EarlyBinder::bind(
         interner,
-        CallableDefId::FunctionId(def).into(),
-        GenericArgs::identity_for_item(interner, def.into()),
-    ))
+        Ty::new_fn_def(
+            interner,
+            CallableDefId::FunctionId(def).into(),
+            GenericArgs::identity_for_item(interner, def.into()),
+        ),
+    )
 }
 
 pub(crate) fn type_for_const<'db>(
@@ -1678,7 +1687,7 @@ pub(crate) fn type_for_const_with_diagnostics<'db>(
         LifetimeLoweringMode::Bound,
     );
     ctx.set_lifetime_elision(LifetimeElisionKind::for_const(ctx.interner, parent));
-    let result = StoredEarlyBinder::bind(ctx.lower_ty(data.type_ref).store());
+    let result = StoredEarlyBinder::bind(ctx.interner, ctx.lower_ty(data.type_ref));
     TyLoweringResult::from_ctx(result, ctx)
 }
 
@@ -1709,7 +1718,7 @@ pub(crate) fn type_for_static_with_diagnostics<'db>(
         LifetimeLoweringMode::Bound,
     );
     ctx.set_lifetime_elision(LifetimeElisionKind::Elided(Region::new_static(ctx.interner)));
-    let result = StoredEarlyBinder::bind(ctx.lower_ty(data.type_ref).store());
+    let result = StoredEarlyBinder::bind(ctx.interner, ctx.lower_ty(data.type_ref));
     TyLoweringResult::from_ctx(result, ctx)
 }
 
@@ -1725,11 +1734,14 @@ fn type_for_struct_constructor<'db>(
         FieldsShape::Tuple => {
             let interner = DbInterner::new_no_crate(db);
             let def = CallableDefId::StructId(def);
-            Some(EarlyBinder::bind(Ty::new_fn_def(
+            Some(EarlyBinder::bind(
                 interner,
-                def.into(),
-                GenericArgs::identity_for_item(interner, def.into()),
-            )))
+                Ty::new_fn_def(
+                    interner,
+                    def.into(),
+                    GenericArgs::identity_for_item(interner, def.into()),
+                ),
+            ))
         }
     }
 }
@@ -1746,11 +1758,14 @@ fn type_for_enum_variant_constructor<'db>(
         FieldsShape::Tuple => {
             let interner = DbInterner::new_no_crate(db);
             let def = CallableDefId::EnumVariantId(def);
-            Some(EarlyBinder::bind(Ty::new_fn_def(
+            Some(EarlyBinder::bind(
                 interner,
-                def.into(),
-                GenericArgs::identity_for_item(interner, def.into()),
-            )))
+                Ty::new_fn_def(
+                    interner,
+                    def.into(),
+                    GenericArgs::identity_for_item(interner, def.into()),
+                ),
+            ))
         }
     }
 }
@@ -1778,7 +1793,7 @@ pub(crate) fn type_for_type_alias_with_diagnostics<'db>(
     let interner = DbInterner::new_no_crate(db);
     if type_alias_data.flags.contains(TypeAliasFlags::IS_EXTERN) {
         TyLoweringResult::empty(WithDefinedOpaques {
-            value: StoredEarlyBinder::bind(Ty::new_foreign(interner, t.into()).store()),
+            value: StoredEarlyBinder::bind(interner, Ty::new_foreign(interner, t.into())),
             impl_traits: ThinVec::new(),
         })
     } else {
@@ -1796,11 +1811,11 @@ pub(crate) fn type_for_type_alias_with_diagnostics<'db>(
         )
         .with_impl_trait_mode(ImplTraitLoweringMode::Opaque);
         let res = StoredEarlyBinder::bind(
+            interner,
             type_alias_data
                 .ty
                 .map(|type_ref| ctx.lower_ty(type_ref))
-                .unwrap_or_else(|| Ty::new_error(interner, ErrorGuaranteed))
-                .store(),
+                .unwrap_or_else(|| Ty::new_error(interner, ErrorGuaranteed)),
         );
         TyLoweringResult::from_ctx(
             WithDefinedOpaques { value: res, impl_traits: ctx.take_defined_opaques() },
@@ -1815,9 +1830,10 @@ pub(crate) fn type_for_type_alias_with_diagnostics_cycle_result<'db>(
     _adt: TypeAliasId,
 ) -> TyLoweringResult<'db, WithDefinedOpaques<StoredEarlyBinder<StoredTy>>> {
     TyLoweringResult::empty(WithDefinedOpaques {
-        value: StoredEarlyBinder::bind(
-            Ty::new_error(DbInterner::new_no_crate(db), ErrorGuaranteed).store(),
-        ),
+        value: StoredEarlyBinder::bind_no_rigid_aliases(Ty::new_error(
+            DbInterner::new_no_crate(db),
+            ErrorGuaranteed,
+        )),
         impl_traits: ThinVec::new(),
     })
 }
@@ -1849,7 +1865,7 @@ pub(crate) fn impl_self_ty_with_diagnostics<'db>(
     );
     let ty = ctx.lower_ty(impl_data.self_ty);
     assert!(!ty.has_escaping_bound_vars());
-    TyLoweringResult::from_ctx(StoredEarlyBinder::bind(ty.store()), ctx)
+    TyLoweringResult::from_ctx(StoredEarlyBinder::bind(ctx.interner, ty), ctx)
 }
 
 pub(crate) fn impl_self_ty_with_diagnostics_cycle_result<'db>(
@@ -1857,9 +1873,10 @@ pub(crate) fn impl_self_ty_with_diagnostics_cycle_result<'db>(
     _: salsa::Id,
     _impl_id: ImplId,
 ) -> TyLoweringResult<'db, StoredEarlyBinder<StoredTy>> {
-    TyLoweringResult::empty(StoredEarlyBinder::bind(
-        Ty::new_error(DbInterner::new_no_crate(db), ErrorGuaranteed).store(),
-    ))
+    TyLoweringResult::empty(StoredEarlyBinder::bind_no_rigid_aliases(Ty::new_error(
+        DbInterner::new_no_crate(db),
+        ErrorGuaranteed,
+    )))
 }
 
 pub(crate) fn const_param_ty<'db>(db: &'db dyn HirDatabase, def: ConstParamId) -> Ty<'db> {
@@ -1953,13 +1970,16 @@ pub struct FieldType {
 
 impl FieldType {
     #[inline]
+    // TODO: either:
+    // - repeat things stored here, pushing `.get()` onto callers
+    // - take `interner`
     pub fn ty<'db>(&self) -> EarlyBinder<'db, Ty<'db>> {
         self.ty.get()
     }
 
     #[inline]
     pub fn default<'db>(&self) -> Option<EarlyBinder<'db, Const<'db>>> {
-        self.default.as_ref().map(|default| default.get_with(|it| it.as_ref()))
+        self.default.as_ref().map(|default| default.get())
     }
 }
 
@@ -1998,8 +2018,8 @@ pub(crate) fn field_types_with_diagnostics<'db>(
         res.insert(
             field_id,
             FieldType {
-                ty: StoredEarlyBinder::bind(ty.store()),
-                default: default.map(|default| StoredEarlyBinder::bind(default.store())),
+                ty: StoredEarlyBinder::bind(ctx.interner, ty),
+                default: default.map(|default| StoredEarlyBinder::bind(ctx.interner, default)),
             },
         );
     }
@@ -2085,12 +2105,12 @@ impl SupertraitsInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum AssocTypeShorthandResolution {
-    Resolved(StoredEarlyBinder<(TypeAliasId, StoredGenericArgs)>),
+    Resolved(StoredEarlyBinder<StoredAssocTypeRef>),
     Ambiguous {
         /// If one resolution belongs to a sub-trait and one to a supertrait, this contains
         /// the sub-trait's resolution. This can be `None` if there is no trait inheritance
         /// relationship between the resolutions.
-        sub_trait_resolution: Option<StoredEarlyBinder<(TypeAliasId, StoredGenericArgs)>>,
+        sub_trait_resolution: Option<StoredEarlyBinder<StoredAssocTypeRef>>,
     },
     NotFound,
     Cycle,
@@ -2144,7 +2164,8 @@ fn resolve_type_param_assoc_type_shorthand(
             containing_trait.trait_items(db).associated_type_by_name(&assoc_name)
         {
             let args = GenericArgs::identity_for_item(interner, containing_trait.into());
-            this_trait_resolution = Some(StoredEarlyBinder::bind((assoc_type, args.store())));
+            this_trait_resolution =
+                Some(StoredEarlyBinder::bind(interner, AssocTypeRef { assoc_type, args }));
         }
     }
 
@@ -2202,13 +2223,12 @@ fn resolve_type_param_assoc_type_shorthand(
                 }
                 AssocTypeShorthandResolution::Cycle => return AssocTypeShorthandResolution::Cycle,
             };
-            let (assoc_type, args) = assoc_type_and_args
-                .get_with(|(assoc_type, args)| (*assoc_type, args.as_ref()))
-                .skip_binder();
-            let args = EarlyBinder::bind(args)
+            let AssocTypeRef { assoc_type, args } = assoc_type_and_args.get().skip_binder();
+            let args = EarlyBinder::bind(interner, args)
                 .instantiate(interner, bounded_trait_ref.args)
                 .skip_norm_wip();
-            let current_result = StoredEarlyBinder::bind((assoc_type, args.store()));
+            let current_result =
+                StoredEarlyBinder::bind(interner, AssocTypeRef { assoc_type, args });
             if let Some(this_trait_resolution) = &this_trait_resolution {
                 if *this_trait_resolution == current_result {
                     continue;
@@ -2297,7 +2317,8 @@ pub(crate) fn type_alias_bounds_with_diagnostics<'db>(
     let interner = ctx.interner;
 
     let item_args = GenericArgs::identity_for_item(interner, type_alias.into());
-    let interner_ty = Ty::new_projection_from_args(interner, type_alias.into(), item_args);
+    let interner_ty =
+        Ty::new_projection_from_args(interner, IsRigid::No, type_alias.into(), item_args);
 
     let mut bounds = Vec::new();
     let mut assoc_ty_bounds = Vec::new();
@@ -2350,7 +2371,7 @@ pub(crate) fn type_alias_bounds_with_diagnostics<'db>(
 
     TyLoweringResult::from_ctx(
         SelfAndAssocBounds {
-            bounds: StoredEarlyBinder::bind(Clauses::new_from_slice(&bounds).store()),
+            bounds: StoredEarlyBinder::bind(interner, Clauses::new_from_slice(&bounds)),
             assoc_ty_bounds_start,
         },
         ctx,
@@ -2388,6 +2409,7 @@ fn remap_gat_vars_and_recurse_into_nested_projections<'db>(
     let mut predicate_source = GenericPredicateSource::SelfOnly;
     let gat_vars = loop {
         if let TyKind::Alias(
+            _,
             alias_ty @ AliasTy { kind: AliasTyKind::Projection { def_id: alias_ty_def_id }, .. },
         ) = clause_ty.kind()
         {
@@ -2635,7 +2657,7 @@ fn generic_predicates_cycle_result<'db>(
     _def: GenericDefId,
 ) -> TyLoweringResult<'db, GenericPredicates> {
     TyLoweringResult::empty(GenericPredicates::from_explicit_own_predicates(
-        StoredEarlyBinder::bind(Clauses::empty().store()),
+        StoredEarlyBinder::bind_no_rigid_aliases(Clauses::empty()),
     ))
 }
 
@@ -2644,7 +2666,7 @@ impl GenericPredicates {
     pub fn empty() -> &'static GenericPredicates {
         static EMPTY: OnceLock<GenericPredicates> = OnceLock::new();
         EMPTY.get_or_init(|| GenericPredicates {
-            predicates: StoredEarlyBinder::bind(Clauses::default().store()),
+            predicates: StoredEarlyBinder::bind_no_rigid_aliases(Clauses::default()),
             parent_has_trait_implied_predicate: false,
             parent_assoc_ty_bounds_start: 0,
             self_has_trait_implied_predicate: false,
@@ -2657,6 +2679,7 @@ impl GenericPredicates {
     pub(crate) fn from_explicit_own_predicates(
         predicates: StoredEarlyBinder<StoredClauses>,
     ) -> Self {
+        // TODO: ask the caller for `db`?
         let len = predicates.get().skip_binder().len() as u32;
         Self {
             predicates,
@@ -2760,7 +2783,7 @@ impl GenericPredicates {
     #[inline]
     pub fn explicit_non_assoc_types_predicates(
         &self,
-    ) -> EarlyBinder<'_, impl Iterator<Item = Clause<'_>>> {
+    ) -> EarlyBinder<'_, impl Iterator<Item = Clause<'_>> + Clone> {
         self.predicates.get().map_bound(|it| {
             std::iter::chain(
                 it.as_slice()[self.order_2_parent_self()..self.order_3_parent_assoc_ty()]
@@ -2774,7 +2797,7 @@ impl GenericPredicates {
     #[inline]
     pub fn explicit_assoc_types_predicates(
         &self,
-    ) -> EarlyBinder<'_, impl Iterator<Item = Clause<'_>>> {
+    ) -> EarlyBinder<'_, impl Iterator<Item = Clause<'_>> + Clone> {
         self.predicates.get().map_bound(|it| {
             std::iter::chain(
                 it.as_slice()[self.order_3_parent_assoc_ty()..self.order_4_own()].iter().copied(),
@@ -2923,7 +2946,7 @@ fn generic_predicates<'db>(
         self_has_trait_implied_predicate,
         own_predicates_start,
         own_assoc_ty_bounds_start,
-        predicates: StoredEarlyBinder::bind(Clauses::new_from_iter(predicates).store()),
+        predicates: StoredEarlyBinder::bind(interner, Clauses::new_from_iter(predicates)),
     };
     return TyLoweringResult::new(predicates, diagnostics, defined_anon_consts);
 
@@ -3050,18 +3073,19 @@ pub(crate) fn generic_defaults_with_diagnostics<'db>(
         p: GenericParamDataRef<'_>,
     ) -> Option<StoredEarlyBinder<StoredGenericArg>> {
         ctx.forbid_params_after(idx, ForbidParamsAfterReason::LoweringParamDefault);
+        let interner = ctx.interner;
         match p {
             GenericParamDataRef::TypeParamData(p) => {
                 let ty = p.default.map(|ty| ctx.lower_ty(ty));
-                ty.map(|ty| StoredEarlyBinder::bind(GenericArg::from(ty).store()))
+                ty.map(|ty| StoredEarlyBinder::bind(interner, GenericArg::from(ty)))
             }
             GenericParamDataRef::ConstParamData(p) => {
                 let val = p.default.map(|c| {
                     let param_ty = ctx.lower_ty(p.ty);
                     let c = ctx.lower_const(c, param_ty, false);
-                    GenericArg::from(c).store()
+                    GenericArg::from(c)
                 });
-                val.map(StoredEarlyBinder::bind)
+                val.map(|it| StoredEarlyBinder::bind(interner, it))
             }
             GenericParamDataRef::LifetimeParamData(_) => None,
         }
@@ -3131,17 +3155,19 @@ pub(crate) fn fn_sig_for_fn<'db>(
     ctx_params.defined_anon_consts.extend(ctx_ret.defined_anon_consts);
 
     let binder = TyLoweringContext::bound_vars(db, def.into(), &generics);
-    let result = StoredEarlyBinder::bind(StoredPolyFnSig::new(Binder::bind_with_vars(
-        FnSig {
-            inputs_and_output,
-            fn_sig_kind: FnSigKind::new(
-                data.abi,
-                if data.is_unsafe() { Safety::Unsafe } else { Safety::Safe },
-                data.is_varargs(),
-            ),
-        },
-        binder,
-    )));
+    let result = StoredEarlyBinder::bind(
+        interner,
+        PolyFnSig::bind_with_vars(
+            FnSig {
+                inputs_and_output,
+                fn_sig_kind: FnSigKind::default()
+                    .set_abi(data.abi)
+                    .set_safety(if data.is_unsafe() { Safety::Unsafe } else { Safety::Safe })
+                    .set_c_variadic(data.is_varargs()),
+            },
+            binder,
+        ),
+    );
     TyLoweringResult::from_ctx(WithDefinedOpaques { value: result, impl_traits }, ctx_params)
 }
 
@@ -3149,7 +3175,7 @@ fn type_for_adt<'db>(db: &'db dyn HirDatabase, adt: AdtId) -> EarlyBinder<'db, T
     let interner = DbInterner::new_no_crate(db);
     let args = GenericArgs::identity_for_item(interner, adt.into());
     let ty = Ty::new_adt(interner, adt, args);
-    EarlyBinder::bind(ty)
+    EarlyBinder::bind(interner, ty)
 }
 
 fn ctor_signature(
@@ -3157,15 +3183,22 @@ fn ctor_signature(
     variant: VariantId,
     adt: AdtId,
 ) -> StoredEarlyBinder<StoredPolyFnSig> {
+    let interner = DbInterner::new_no_crate(db);
     let field_tys = db.field_types(variant);
     let params = field_tys.iter().map(|(_, field)| field.ty().skip_binder());
     let ret = type_for_adt(db, adt).skip_binder();
 
     let inputs_and_output = Tys::new_from_iter(params.chain(Some(ret)));
-    StoredEarlyBinder::bind(StoredPolyFnSig::new(Binder::dummy(FnSig {
-        fn_sig_kind: FnSigKind::new(ExternAbi::Rust, Safety::Safe, false),
-        inputs_and_output,
-    })))
+    StoredEarlyBinder::bind(
+        interner,
+        PolyFnSig::dummy(FnSig {
+            fn_sig_kind: FnSigKind::default()
+                .set_abi(ExternAbi::Rust)
+                .set_safety(Safety::Safe)
+                .set_c_variadic(false),
+            inputs_and_output,
+        }),
+    )
 }
 
 #[salsa::tracked(returns(ref))]
@@ -3189,6 +3222,7 @@ pub(crate) fn associated_type_by_name_including_super_traits_allow_ambiguity<'db
     trait_ref: TraitRef<'db>,
     name: Name,
 ) -> Option<(TypeAliasId, GenericArgs<'db>)> {
+    let interner = DbInterner::new_no_crate(db);
     let (AssocTypeShorthandResolution::Resolved(assoc_type)
     | AssocTypeShorthandResolution::Ambiguous { sub_trait_resolution: Some(assoc_type) }) =
         resolve_type_param_assoc_type_shorthand(
@@ -3200,12 +3234,11 @@ pub(crate) fn associated_type_by_name_including_super_traits_allow_ambiguity<'db
     else {
         return None;
     };
-    let (assoc_type, trait_args) = assoc_type
-        .get_with(|(assoc_type, trait_args)| (*assoc_type, trait_args.as_ref()))
-        .skip_binder();
-    let interner = DbInterner::new_no_crate(db);
+    let AssocTypeRef { assoc_type, args: trait_args } = assoc_type.get().skip_binder();
     Some((
         assoc_type,
-        EarlyBinder::bind(trait_args).instantiate(interner, trait_ref.args).skip_norm_wip(),
+        EarlyBinder::bind(interner, trait_args)
+            .instantiate(interner, trait_ref.args)
+            .skip_norm_wip(),
     ))
 }

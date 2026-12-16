@@ -7,7 +7,7 @@ use hir_def::{
 use rustc_next_trait_solver::delegate::SolverDelegate;
 use rustc_type_ir::{
     AliasTyKind, GenericArgKind, InferCtxtLike, InferTy, Interner, PredicatePolarity, TypeFlags,
-    TypeVisitableExt,
+    TypeFoldable, TypeVisitableExt,
     inherent::{Const as _, IntoKind, Term as _, Ty as _},
     lang_items::SolverTraitLangItem,
     solve::{Certainty, FetchEligibleAssocItemResponse, NoSolution, VisibleForLeakCheck},
@@ -18,10 +18,12 @@ use crate::{
     ParamEnvAndCrate, Span,
     db::GeneralConstId,
     next_solver::{
-        AliasTy, AnyImplId, CanonicalVarKind, Clause, ClauseKind, CoercePredicate, ErrorGuaranteed,
-        GenericArgs, ImplOrTraitAssocTermId, OpaqueTyIdWrapper, ParamEnv, Predicate, PredicateKind,
-        RegionConstraint, SubtypePredicate, TermId, TraitAssocTermId, Ty, TyKind, TypingMode,
-        UnevaluatedConst, fold::fold_tys, util::sizedness_fast_path,
+        AliasConst, AliasConstKind, AliasTy, AnyImplId, CanonicalVarKind, Clause, ClauseKind,
+        CoercePredicate, ErrorGuaranteed, FreeConstAliasId, GeneralConstIdWrapper, GenericArgs,
+        ImplOrTraitAssocTermId, InherentAssocConstId, OpaqueTyIdWrapper, ParamEnv, Predicate,
+        PredicateKind, RegionConstraint, SubtypePredicate, TermId, TraitAssocConstId,
+        TraitAssocTermId, Ty, TyKind, TypingMode,
+        util::{BottomUpFolder, sizedness_fast_path},
     },
 };
 
@@ -151,15 +153,21 @@ impl<'db> SolverDelegate for SolverContext<'db> {
         goals.push(Goal::new(interner, param_env, ClauseKind::WellFormed(hidden_ty.into())));
 
         let replace_opaques_in = |clause: Clause<'db>| {
-            fold_tys(interner, clause, |ty| match ty.kind() {
-                // Replace all other mentions of the same opaque type with the hidden type,
-                // as the bounds must hold on the hidden type after all.
-                TyKind::Alias(AliasTy {
-                    kind: AliasTyKind::Opaque { def_id: def_id2 },
-                    args: args2,
-                    ..
-                }) if opaque_id == def_id2 && args == args2 => hidden_ty,
-                _ => ty,
+            clause.fold_with(&mut BottomUpFolder {
+                interner,
+                ty_op: |ty| match ty.kind() {
+                    // Replace all other mentions of the same opaque type with the hidden type,
+                    // as the bounds must hold on the hidden type after all.
+                    TyKind::Alias(
+                        _,
+                        AliasTy {
+                            kind: AliasTyKind::Opaque { def_id: def_id2 }, args: args2, ..
+                        },
+                    ) if opaque_id == def_id2 && args == args2 => hidden_ty,
+                    _ => ty,
+                },
+                lt_op: |lt| lt,
+                ct_op: |ct| ct,
             })
         };
 
@@ -254,18 +262,21 @@ impl<'db> SolverDelegate for SolverContext<'db> {
         Ok(Certainty::Yes)
     }
 
-    fn evaluate_const(
-        &self,
-        param_env: ParamEnv<'db>,
-        uv: UnevaluatedConst<'db>,
-    ) -> Option<Const<'db>> {
-        let ec = match uv.def.0 {
-            GeneralConstId::ConstId(c) => {
+    fn evaluate_const(&self, param_env: ParamEnv<'db>, uv: AliasConst<'db>) -> Option<Const<'db>> {
+        let ec = match uv.kind {
+            AliasConstKind::Projection { def_id: TraitAssocConstId(c) }
+            | AliasConstKind::Inherent { def_id: InherentAssocConstId(c) }
+            | AliasConstKind::Free { def_id: FreeConstAliasId(c) }
+            | AliasConstKind::Anon { def_id: GeneralConstIdWrapper(GeneralConstId::ConstId(c)) } => {
                 let subst = uv.args;
                 self.cx().db.const_eval(c, subst, None)
             }
-            GeneralConstId::StaticId(c) => self.cx().db.const_eval_static(c),
-            GeneralConstId::AnonConstId(c) => {
+            AliasConstKind::Anon { def_id: GeneralConstIdWrapper(GeneralConstId::StaticId(c)) } => {
+                self.cx().db.const_eval_static(c)
+            }
+            AliasConstKind::Anon {
+                def_id: GeneralConstIdWrapper(GeneralConstId::AnonConstId(c)),
+            } => {
                 let subst = uv.args;
                 self.cx().db.anon_const_eval(c, subst, None)
             }
