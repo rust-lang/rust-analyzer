@@ -1057,6 +1057,8 @@ check.extraEnv = { CHECK_NAME = "before" }
         ],
         vec!["a", "b"],
         Some(json!({
+            // `edit` opens the TOML as Rust. Only collect diagnostics from Flycheck.
+            "diagnostics": { "enable": false },
             "checkOnSave": true,
             "check": { "overrideCommand": ["rustc", "--error-format=json", "{saved_file}"] }
         })),

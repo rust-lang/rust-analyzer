@@ -33,7 +33,15 @@ jobs:
           cargo test --locked -p rust-analyzer --test slow-tests flycheck:: -- --test-threads=1
       - run: |
           cargo test --locked -p rust-analyzer --test slow-tests ratoml:: -- --test-threads=1
+      - name: Repeat the two regression tests
+        run: |
+          for attempt in 1 2 3; do
+            cargo test --locked -p rust-analyzer --test slow-tests test_flycheck_workspace_override_command ratoml_reload_flycheck_with_multiple_workspaces -- --test-threads=1
+          done
       - run: cargo clippy --locked -p rust-analyzer --all-targets -- --cap-lints warn
+      - name: Run remaining rust-analyzer tests
+        run: |
+          cargo test --locked -p rust-analyzer --tests -- --test-threads=2 --skip flycheck:: --skip ratoml::
       - name: Require clean formatting
         if: steps.fmt.outcome == 'failure'
         run: exit 1
