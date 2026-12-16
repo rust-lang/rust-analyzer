@@ -1310,9 +1310,10 @@ impl GlobalState {
                 };
 
                 // A reload can clear the cached command before the last progress message arrives.
-                let title = self.flycheck_formatted_commands.get(&id).cloned().unwrap_or_else(|| {
-                    format_with_id(self.config.flycheck(source_root(id)).to_string())
-                });
+                let title =
+                    self.flycheck_formatted_commands.get(&id).cloned().unwrap_or_else(|| {
+                        format_with_id(self.config.flycheck(source_root(id)).to_string())
+                    });
                 self.report_progress(
                     &title,
                     state,

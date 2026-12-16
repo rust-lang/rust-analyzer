@@ -408,9 +408,11 @@ fn run_flycheck(state: &mut GlobalState, vfs_path: VfsPath, on_save: bool) -> bo
                             }
                         }
 
-                        if !world.flycheck.iter().any(|fc| {
-                            Some(fc.id()) != package_workspace_idx && check_workspace(fc)
-                        }) {
+                        if !world
+                            .flycheck
+                            .iter()
+                            .any(|fc| Some(fc.id()) != package_workspace_idx && check_workspace(fc))
+                        {
                             return Ok(());
                         }
 

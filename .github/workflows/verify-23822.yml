@@ -34,8 +34,6 @@ jobs:
           rustup component add rust-src rustfmt clippy
       - name: Check formatting
         if: runner.os == 'Linux'
-        id: fmt
-        continue-on-error: true
         run: cargo fmt -p rust-analyzer -- --check
       - name: Check dependent workspaces, external members and live configuration
         run: |
@@ -51,6 +49,61 @@ jobs:
       - name: Run Clippy
         if: runner.os == 'Linux'
         run: cargo clippy --locked -p rust-analyzer --all-targets -- --cap-lints warn
-      - name: Require clean formatting
-        if: steps.fmt.outcome == 'failure'
-        run: exit 1
+  once:
+    if: github.repository == 'marknefedov/rust-analyzer'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    env:
+      CARGO_PROFILE_TEST_DEBUG: 0
+      CARGO_INCREMENTAL: 0
+      RUN_SLOW_TESTS: 1
+      RUST_BACKTRACE: short
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup component add rust-src
+      - name: Observe the shared runner across a live change to workspace B
+        shell: bash
+        run: |
+          # Instrument only the disposable checkout. Check both the command environment
+          # seen by rustc and the identity of the handle array before and after the edit.
+          python3 - <<'PY'
+          from pathlib import Path
+          base = Path("crates/rust-analyzer")
+          test = base / "tests/slow-tests/ratoml.rs"
+          source = test.read_text()
+          pre, main = source.split("fn ratoml_reload_flycheck_with_multiple_workspaces()", 1)
+          main = main.replace('"check": { "overrideCommand":', '"check": { "invocationStrategy": "once", "extraEnv": {"CHECK_NAME":"shared"}, "overrideCommand":', 1)
+          main = main.replace('if message == "after"', 'if message == "shared"', 1)
+          test.write_text(pre + 'fn ratoml_check_shared_runner()' + main)
+          path = base / "src/reload.rs"
+          code = path.read_text()
+          before = 'let flycheck = self.config.flycheck(None);'
+          after = 'hir::db::set_expand_proc_attr_macros('
+          check = """
+                  if flycheck.invocation_strategy() == InvocationStrategy::Once
+                      && flycheck == old_config.flycheck(None)
+                      && !before_edit.is_empty()
+                      && self.workspaces.iter().any(|ws| {
+                          let root = self.workspace_source_root(ws);
+                          self.config.flycheck(root) != old_config.flycheck(root)
+                              && matches!(self.config.flycheck(root), FlycheckConfig::CustomCommand { extra_env, .. }
+                                  if extra_env.get("CHECK_NAME") == Some(&Some("after".to_owned())))
+                      })
+                  {
+                      assert_eq!(self.flycheck.len(), 1);
+                      assert!(Arc::ptr_eq(&before_edit, &self.flycheck));
+                      eprintln!("Verified shared runner identity after workspace B changed");
+                  }
+          """
+          code = code.replace(before, 'let before_edit = self.flycheck.clone();\n        ' + before, 1)
+          code = code.replace(after, check + '\n        ' + after, 1)
+          path.write_text(code)
+          PY
+          cargo test --locked -p rust-analyzer --test slow-tests ratoml_check_shared_runner -- --nocapture 2>&1 | tee "$RUNNER_TEMP/once.log"
+          grep -q 'Verified shared runner identity after workspace B changed' "$RUNNER_TEMP/once.log"
+          grep -q '1 passed; 0 failed' "$RUNNER_TEMP/once.log"
