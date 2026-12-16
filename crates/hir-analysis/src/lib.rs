@@ -1,6 +1,7 @@
 //! Various type-based analyses that aren't large enough to warrant their own crate: layout, drop, etc..
 
 extern crate ra_ap_rustc_abi as rustc_abi;
+extern crate ra_ap_rustc_ast_ir as rustc_ast_ir;
 extern crate ra_ap_rustc_index as rustc_index;
 extern crate ra_ap_rustc_type_ir as rustc_type_ir;
 
@@ -15,6 +16,8 @@ pub mod layout;
 pub mod representability;
 #[doc(hidden)]
 pub mod specialization;
+#[doc(hidden)]
+pub mod variance;
 
 #[macro_export]
 macro_rules! impl_db_methods {
@@ -93,6 +96,10 @@ macro_rules! impl_db_methods {
 
         fn representability(&self, id: AdtId) -> Representability {
             $crate::representability::representability(self, id)
+        }
+
+        fn variances_of(&self, def: GenericDefId) -> VariancesOf<'_> {
+            $crate::variance::variances_of(self, def)
         }
     };
 }

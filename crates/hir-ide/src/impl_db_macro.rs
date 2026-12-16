@@ -16,7 +16,9 @@ macro_rules! impl_hir_database {
                 db::HirDatabase,
                 display::{DisplayTarget, HirDisplay},
                 layout::{Layout, LayoutError, TargetDataLayout},
-                next_solver::{GenericArgs, StoredGenericArgs, StoredTy, Ty, TypingEnv},
+                next_solver::{
+                    GenericArgs, StoredGenericArgs, StoredTy, Ty, TypingEnv, VariancesOf,
+                },
                 traits::StoredParamEnvAndCrate,
             };
 

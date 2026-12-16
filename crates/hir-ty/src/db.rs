@@ -318,11 +318,6 @@ pub trait HirDatabase: SourceDatabase + 'static {
         crate::lower::type_alias_self_bounds(db, type_alias)
     }
 
-    fn variances_of<'db>(&'db self, def: GenericDefId) -> VariancesOf<'db> {
-        let db = self.as_dyn();
-        crate::variance::variances_of(db, def)
-    }
-
     // HACK: We need this for MIR intrinsic `type_name()`, and it can't access the display infra because it is inside `hir-ide`.
     fn type_name<'db>(&'db self, ty: Ty<'db>, module: ModuleId) -> String;
 
@@ -354,6 +349,8 @@ pub trait HirDatabase: SourceDatabase + 'static {
     ) -> bool;
 
     fn representability(&self, id: AdtId) -> Representability;
+
+    fn variances_of(&self, def: GenericDefId) -> VariancesOf<'_>;
 
     // endregion:hir-analysis
 }

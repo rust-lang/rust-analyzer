@@ -28,7 +28,6 @@ pub mod next_solver;
 mod opaques;
 mod target_feature;
 pub mod utils;
-mod variance;
 
 pub mod autoderef;
 pub mod consteval;
