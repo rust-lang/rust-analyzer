@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: verify-23822
+  group: verify-23822-${{ github.sha }}
   cancel-in-progress: true
 jobs:
   test:
@@ -26,7 +26,11 @@ jobs:
           rustup default stable
           rustup component add rust-src rustfmt clippy
       - run: cargo test --locked -p rust-analyzer --lib user_config_accepts_workspace_settings
-      - run: cargo test --locked -p rust-analyzer --test slow-tests flycheck:: -- --test-threads=1
-      - run: cargo test --locked -p rust-analyzer --test slow-tests ratoml:: -- --test-threads=1
-      - run: cargo fmt -p rust-analyzer -- --check
-      - run: cargo clippy --locked -p rust-analyzer --all-targets -- --cap-lints warn
+      - name: Reproduce the missing project override before fixing Flycheck
+        run: |
+          set -o pipefail
+          if cargo test --locked -p rust-analyzer --test slow-tests test_flycheck_workspace_override_command -- --nocapture 2>&1 | tee /tmp/repro.log; then
+            echo "Unexpected success on the baseline"
+            exit 1
+          fi
+          grep -F 'expected the workspace override' /tmp/repro.log | grep -F 'user command'

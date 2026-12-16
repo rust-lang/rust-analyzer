@@ -153,6 +153,56 @@ fn main() {}
 }
 
 #[test]
+fn test_flycheck_workspace_override_command() {
+    if skip_slow_tests() {
+        return;
+    }
+
+    let server = Project::with_fixture(
+        r#"
+//- /$$CONFIG_DIR$$/rust-analyzer.toml
+check.overrideCommand = ["rustc", "--error-format=json", "{saved_file}"]
+
+//- /Cargo.toml
+[workspace]
+members = ["member"]
+
+//- /rust-analyzer.toml
+check.overrideCommand = ["rustc", "--error-format=json", "--cfg", "local_check", "{saved_file}"]
+
+//- /member/Cargo.toml
+[package]
+name = "member"
+version = "0.0.0"
+
+//- /member/src/main.rs
+fn main() {}
+"#,
+    )
+    .with_config(serde_json::json!({ "checkOnSave": true }))
+    .server_with_lock(true)
+    .wait_until_workspace_is_loaded();
+
+    server.write_file_and_save(
+        "member/src/main.rs",
+        r#"
+#[cfg(local_check)]
+compile_error!("workspace command");
+#[cfg(not(local_check))]
+compile_error!("user command");
+fn main() {}
+"#
+        .to_owned(),
+    );
+    let diagnostics = server.wait_for_diagnostics();
+    assert!(
+        diagnostics.diagnostics.iter().any(|d| message_contains(&d.message, "workspace command")),
+        "expected the workspace override, got: {:?}",
+        diagnostics.diagnostics,
+    );
+}
+
+#[test]
 fn test_flycheck_diagnostics_with_override_command_cleared_after_fix() {
     if skip_slow_tests() {
         return;
