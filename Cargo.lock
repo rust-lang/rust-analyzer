@@ -932,6 +932,7 @@ dependencies = [
  "hir-analysis",
  "hir-def",
  "hir-expand",
+ "hir-mir",
  "hir-ty",
  "intern",
  "itertools 0.15.0",
@@ -954,6 +955,13 @@ dependencies = [
  "tracing",
  "triomphe",
  "typed-arena",
+]
+
+[[package]]
+name = "hir-mir"
+version = "0.0.0"
+dependencies = [
+ "hir-ty",
 ]
 
 [[package]]

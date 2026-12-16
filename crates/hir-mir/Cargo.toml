@@ -1,0 +1,22 @@
+[package]
+name = "hir-mir"
+version = "0.0.0"
+repository.workspace = true
+description = "MIR and consteval."
+
+authors.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+doctest = false
+
+[dependencies]
+hir-ty.workspace = true
+
+[features]
+in-rust-tree = []
+
+[lints]
+workspace = true

@@ -9,7 +9,7 @@ macro_rules! impl_hir_database {
                     base_db::{Crate, target::TargetLoadError},
                     hir_analysis,
                     hir_def::{AdtId, EnumVariantId, GenericDefId, ImplId, ModuleId, TraitId},
-                    hir_ty, salsa,
+                    hir_mir, hir_ty, salsa,
                     std::sync::LazyLock,
                 },
                 Representability,
@@ -29,6 +29,8 @@ macro_rules! impl_hir_database {
                 }
 
                 hir_analysis::impl_db_methods!();
+
+                hir_mir::impl_db_methods!();
 
                 fn type_name<'db>(&'db self, ty: Ty<'db>, module: ModuleId) -> String {
                     match ty.display_source_code(self, module, true) {

@@ -19,6 +19,7 @@ pub mod __private {
     pub use base_db;
     pub use hir_analysis;
     pub use hir_def;
+    pub use hir_mir;
     pub use hir_ty;
     pub use salsa;
     pub use std;
