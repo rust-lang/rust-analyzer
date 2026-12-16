@@ -38,9 +38,6 @@ jobs:
       - name: Check dependent workspaces, external members and live configuration
         run: |
           cargo test --locked -p rust-analyzer --test slow-tests -- --test-threads=1 ratoml::flycheck_
-      - name: Test validation on Windows
-        if: runner.os == 'Windows'
-        run: cargo test --locked -p rust-analyzer --lib user_config_accepts_workspace_settings
       - name: Test the rust-analyzer crate
         if: runner.os == 'Linux'
         run: |

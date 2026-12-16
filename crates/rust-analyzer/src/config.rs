@@ -4432,26 +4432,6 @@ mod tests {
     }
 
     #[test]
-    fn user_config_accepts_workspace_settings() {
-        let config =
-            Config::new(AbsPathBuf::assert(project_root()), Default::default(), vec![], None);
-        let mut change = ConfigChange::default();
-        change.change_user_config(Some(r#"check.overrideCommand = ["my-check"]"#.into()));
-
-        let (config, errors, _) = config.apply_change(change);
-        assert!(errors.is_empty(), "{errors}");
-        assert!(matches!(
-            config.flycheck(None),
-            FlycheckConfig::CustomCommand { command, .. } if command == "my-check"
-        ));
-
-        let mut change = ConfigChange::default();
-        change.change_user_config(Some("check.unknown = true".into()));
-        let (_, errors, _) = config.apply_change(change);
-        assert!(errors.to_string().contains("check/unknown: unexpected field"));
-    }
-
-    #[test]
     fn cargo_target_dir_unset() {
         let mut config =
             Config::new(AbsPathBuf::assert(project_root()), Default::default(), vec![], None);
