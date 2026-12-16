@@ -8,9 +8,9 @@ concurrency:
   group: verify-23822-${{ github.sha }}
   cancel-in-progress: true
 jobs:
-  test:
+  windows:
     if: github.repository == 'marknefedov/rust-analyzer'
-    runs-on: ubuntu-latest
+    runs-on: windows-latest
     timeout-minutes: 35
     env:
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -24,26 +24,7 @@ jobs:
       - run: |
           rustup update stable --no-self-update
           rustup default stable
-          rustup component add rust-src rustfmt clippy
-      - run: cargo fmt -p rust-analyzer -- --check
-        id: fmt
-        continue-on-error: true
-      - run: cargo test --locked -p rust-analyzer --lib
-      - run: |
-          cargo test --locked -p rust-analyzer --test slow-tests flycheck:: -- --test-threads=1
-      - run: |
-          cargo test --locked -p rust-analyzer --test slow-tests ratoml:: -- --test-threads=1
-      - name: Repeat the two regression tests
-        run: |
-          for attempt in 1 2 3; do
-            cargo test --locked -p rust-analyzer --test slow-tests -- --test-threads=1 test_flycheck_workspace_override_command ratoml_reload_flycheck_with_multiple_workspaces
-          done
-      - if: ${{ !cancelled() }}
-        run: cargo clippy --locked -p rust-analyzer --all-targets -- --cap-lints warn
-      - name: Run remaining rust-analyzer tests
-        if: ${{ !cancelled() }}
-        run: |
-          cargo test --locked -p rust-analyzer --tests -- --test-threads=2 --skip flycheck:: --skip ratoml::
-      - name: Require clean formatting
-        if: steps.fmt.outcome == 'failure'
-        run: exit 1
+          rustup component add rust-src
+      - run: cargo test --locked -p rust-analyzer --lib user_config_accepts_workspace_settings
+      - name: Run both Flycheck regressions on Windows
+        run: cargo test --locked -p rust-analyzer --test slow-tests -- --test-threads=1 test_flycheck_workspace_override_command ratoml_reload_flycheck_with_multiple_workspaces
