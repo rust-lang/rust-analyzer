@@ -37,7 +37,7 @@ jobs:
         run: cargo fmt -p rust-analyzer -- --check
       - name: Check dependent workspaces, external members and live configuration
         run: |
-          cargo test --locked -p rust-analyzer --test slow-tests -- --test-threads=1 test_flycheck_dependent_workspace test_flycheck_external_workspace_member test_flycheck_workspace_override_command ratoml_reload_flycheck_with_multiple_workspaces
+          cargo test --locked -p rust-analyzer --test slow-tests -- --test-threads=1 ratoml::flycheck_
       - name: Test validation on Windows
         if: runner.os == 'Windows'
         run: cargo test --locked -p rust-analyzer --lib user_config_accepts_workspace_settings
@@ -62,10 +62,17 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
+          fetch-depth: 8
       - run: |
           rustup update stable --no-self-update
           rustup default stable
           rustup component add rust-src
+      - name: Retest the original five scenarios against the smaller implementation
+        shell: bash
+        run: |
+          git restore --source=7078418b4d1a171786152210bd490307ff385b84 -- crates/rust-analyzer/tests/slow-tests/{flycheck,ratoml}.rs
+          cargo test --locked -p rust-analyzer --test slow-tests -- --test-threads=1 test_flycheck_dependent_workspace test_flycheck_external_workspace_member test_flycheck_workspace_override_command ratoml_reload_flycheck_with_multiple_workspaces 2>&1 | tee "$RUNNER_TEMP/previous.log"
+          grep -q '5 passed; 0 failed' "$RUNNER_TEMP/previous.log"
       - name: Observe the shared runner across a live change to workspace B
         shell: bash
         run: |

@@ -522,11 +522,11 @@ impl GlobalState {
                 if proc_macros_loaded {
                     self.prime_caches_queue.request_op("became quiescent".to_owned(), ());
                 }
+                let priming_done = proc_macros_loaded
+                    && !self.prime_caches_queue.op_in_progress()
+                    && !self.prime_caches_queue.op_requested();
                 if !self.fetch_build_data_queue.op_requested()
-                    && (!self.config.prefill_caches()
-                        || (proc_macros_loaded
-                            && !self.prime_caches_queue.op_in_progress()
-                            && !self.prime_caches_queue.op_requested()))
+                    && (!self.config.prefill_caches() || priming_done)
                 {
                     self.restart_workspace_flychecks();
                 }
@@ -1284,10 +1284,13 @@ impl GlobalState {
                     }
                 };
 
+                if self.flycheck_formatted_commands.len() <= id {
+                    self.flycheck_formatted_commands.resize_with(id + 1, String::new);
+                }
+
                 let (state, message) = match progress {
                     flycheck::Progress::DidStart { user_facing_command } => {
-                        self.flycheck_formatted_commands
-                            .insert(id, format_with_id(user_facing_command));
+                        self.flycheck_formatted_commands[id] = format_with_id(user_facing_command);
                         (Progress::Begin, None)
                     }
                     flycheck::Progress::DidCheckCrate(target) => (Progress::Report, Some(target)),
@@ -1310,10 +1313,12 @@ impl GlobalState {
                 };
 
                 // A reload can clear the cached command before the last progress message arrives.
-                let title =
-                    self.flycheck_formatted_commands.get(&id).cloned().unwrap_or_else(|| {
-                        format_with_id(self.config.flycheck(source_root(id)).to_string())
-                    });
+                if self.flycheck_formatted_commands[id].is_empty() {
+                    self.flycheck_formatted_commands[id] =
+                        format_with_id(self.config.flycheck(source_root(id)).to_string());
+                }
+                // Clone because we &mut self for report_progress
+                let title = self.flycheck_formatted_commands[id].clone();
                 self.report_progress(
                     &title,
                     state,

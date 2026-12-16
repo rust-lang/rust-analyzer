@@ -390,16 +390,16 @@ fn run_flycheck(state: &mut GlobalState, vfs_path: VfsPath, on_save: bool) -> bo
                         // individually. Other workspaces may still depend on the saved file.
                         let mut package_workspace_idx = None;
                         if let Some((target, root, package)) = target
-                            && let Some(flycheck) = world.flycheck_for_workspace(&root)
+                            && let Some(fc) = world.flycheck.iter().find(|fc| *fc.root == root)
                             && (target.is_some()
-                                || !world.config.flycheck_workspace(flycheck.source_root)
+                                || !world.config.flycheck_workspace(fc.source_root)
                                 || matches!(package, PackageSpecifier::BuildInfo { .. }))
                         {
-                            package_workspace_idx = Some(flycheck.id());
-                            if enabled(flycheck) {
+                            package_workspace_idx = Some(fc.id());
+                            if enabled(fc) {
                                 let workspace_deps =
                                     world.all_workspace_dependencies_for_package(&package);
-                                flycheck.restart_for_package(
+                                fc.restart_for_package(
                                     package,
                                     target,
                                     workspace_deps,

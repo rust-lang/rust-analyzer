@@ -214,6 +214,7 @@ pub(crate) struct FlycheckHandle {
     sender: Sender<StateChange>,
     _thread: stdx::thread::JoinHandle,
     id: usize,
+    pub(crate) root: Arc<AbsPathBuf>,
     pub(crate) source_root: Option<SourceRootId>,
     generation: Arc<AtomicUsize>,
 }
@@ -246,12 +247,13 @@ impl FlycheckHandle {
             ws_build_dir,
             toolchain_version,
         );
+        let root = actor.root.clone();
         let (sender, receiver) = unbounded::<StateChange>();
         let thread =
             stdx::thread::Builder::new(stdx::thread::ThreadIntent::Worker, format!("Flycheck{id}"))
                 .spawn(move || actor.run(receiver))
                 .expect("failed to spawn thread");
-        FlycheckHandle { id, source_root, generation, sender, _thread: thread }
+        FlycheckHandle { id, root, source_root, generation, sender, _thread: thread }
     }
 
     /// Schedule a re-start of the cargo check worker to do a workspace wide check.
