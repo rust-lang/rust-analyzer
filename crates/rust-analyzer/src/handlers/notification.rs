@@ -473,25 +473,21 @@ fn run_flycheck(state: &mut GlobalState, vfs_path: VfsPath, on_save: bool) -> bo
                                 ws_contains_file && Some(idx) != package_workspace_idx
                             });
 
-                        let mut workspace_matched = false;
                         let restart = |flycheck: &FlycheckHandle| {
                             if check_workspace(flycheck) {
                                 flycheck.restart_workspace(saved_file.clone());
                             }
                         };
-                        // Find and trigger corresponding flychecks
-                        'flychecks: for flycheck in world.flycheck.iter() {
-                            for (id, _) in workspace_ids.clone() {
-                                if id == flycheck.id() {
-                                    workspace_matched = true;
-                                    restart(flycheck);
-                                    continue 'flychecks;
-                                }
+                        // A JSON workspace can own the file without having a Flycheck handle.
+                        // Only fall back to all workspaces if none matched the file.
+                        let mut workspace_matched = package_workspace_idx.is_some();
+                        for (id, _) in workspace_ids {
+                            workspace_matched = true;
+                            if let Some(flycheck) = world.flycheck.iter().find(|fc| fc.id() == id) {
+                                restart(flycheck);
                             }
                         }
-
-                        // No specific flycheck was triggered, so let's trigger all of them.
-                        if !workspace_matched && package_workspace_idx.is_none() {
+                        if !workspace_matched {
                             world.flycheck.iter().for_each(restart);
                         }
                         Ok(())
