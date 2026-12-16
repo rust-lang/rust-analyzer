@@ -8,7 +8,7 @@ use rustc_next_trait_solver::delegate::SolverDelegate;
 use rustc_type_ir::{
     AliasTyKind, GenericArgKind, InferCtxtLike, InferTy, Interner, PredicatePolarity, TypeFlags,
     TypeVisitableExt,
-    inherent::{Const as _, IntoKind, Term as _, Ty as _},
+    inherent::{IntoKind, Term as _, Ty as _},
     lang_items::SolverTraitLangItem,
     solve::{Certainty, FetchEligibleAssocItemResponse, NoSolution, VisibleForLeakCheck},
 };
@@ -261,6 +261,7 @@ impl<'db> SolverDelegate for SolverContext<'db> {
         param_env: ParamEnv<'db>,
         uv: UnevaluatedConst<'db>,
     ) -> Option<Const<'db>> {
+        let param_env = ParamEnvAndCrate { param_env, krate: self.interner.expect_crate() };
         let ec = match uv.kind {
             UnevaluatedConstKind::Projection { def_id: TraitAssocConstId(c) }
             | UnevaluatedConstKind::Inherent { def_id: InherentAssocConstId(c) }
@@ -269,28 +270,19 @@ impl<'db> SolverDelegate for SolverContext<'db> {
                 def_id: GeneralConstIdWrapper(GeneralConstId::ConstId(c)),
             } => {
                 let subst = uv.args;
-                self.cx().db.const_eval(c, subst, None)
+                self.cx().db.const_eval(c, subst, param_env)
             }
             UnevaluatedConstKind::Anon {
                 def_id: GeneralConstIdWrapper(GeneralConstId::StaticId(c)),
-            } => self.cx().db.const_eval_static(c),
+            } => self.cx().db.const_eval_static(c, param_env),
             UnevaluatedConstKind::Anon {
                 def_id: GeneralConstIdWrapper(GeneralConstId::AnonConstId(c)),
             } => {
                 let subst = uv.args;
-                self.cx().db.anon_const_eval(c, subst, None)
+                self.cx().db.anon_const_eval(c, subst, param_env)
             }
         };
-        let konst = match ec {
-            Ok(ec) => Const::new_from_allocation(
-                self.interner,
-                &ec,
-                ParamEnvAndCrate { param_env, krate: self.interner.expect_crate() },
-            ),
-            // FIXME: Not all evaluation errors should return an error const, rustc returns None on `EvaluateConstErr::{HasGenericsOrInfers, InvalidConstParamTy}`.
-            Err(_) => Const::new_error(self.interner, ErrorGuaranteed),
-        };
-        Some(konst)
+        Some(ec)
     }
 
     fn compute_goal_fast_path(

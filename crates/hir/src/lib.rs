@@ -198,7 +198,7 @@ pub use {
     // FIXME: Properly encapsulate mir
     hir_ide::mir,
     hir_ide::{
-        CastError, PointerCast, attach_db, attach_db_allow_change,
+        CastError, PointerCast, attach_db, attach_db_allow_change, collect_ty_garbage,
         consteval::ConstEvalError,
         db::DropGlue,
         diagnostics::UnsafetyReason,
@@ -209,7 +209,7 @@ pub use {
         mir::{MirEvalError, MirLowerError},
         mir_pretty::ConstEvalErrorPretty,
         next_solver::abi::Safety,
-        next_solver::{clear_tls_solver_cache, collect_ty_garbage},
+        next_solver::clear_tls_solver_cache,
         setup_tracing,
     },
     // FIXME: These are needed for import assets, properly encapsulate them.
@@ -1140,7 +1140,7 @@ impl EnumVariant {
     }
 
     pub fn eval(self, db: &dyn HirDatabase) -> Result<i128, ConstEvalError<'_>> {
-        db.const_eval_discriminant(self.into())
+        hir_ide::consteval::const_eval_discriminant(db, self.into())
     }
 
     pub fn layout<'db>(&self, db: &'db dyn HirDatabase) -> Result<Layout<'db>, LayoutError> {
@@ -1325,11 +1325,9 @@ impl<'db> AnonConst<'db> {
         db: &'db dyn HirDatabase,
     ) -> Result<EvaluatedConst<'db>, ConstEvalError<'db>> {
         let ty = self.id.loc(db).ty.get().instantiate_identity().skip_norm_wip();
-        db.anon_const_eval(self.id, GenericArgs::empty(), None).map(|it| EvaluatedConst {
-            allocation: it,
-            def: self.id.into(),
-            ty,
-        })
+        hir_ide::consteval::anon_const_eval(db, self.id, GenericArgs::empty(), None)
+            .map(|it| EvaluatedConst { allocation: it, def: self.id.into(), ty })
+            .map_err(Clone::clone)
     }
 }
 
@@ -1431,7 +1429,7 @@ impl DefWithBody {
     #[deprecated = "you should really not use this, this is exported for analysis-stats only"]
     pub fn run_mir_body(self, db: &dyn HirDatabase) -> Result<(), MirLowerError<'_>> {
         let Some(id) = self.id() else { return Ok(()) };
-        db.mir_body(id.into()).map(drop)
+        mir::mir_body(db, id.into()).map(drop).map_err(Clone::clone)
     }
 
     /// A textual representation of the HIR of this def's body for debugging purposes.
@@ -1448,7 +1446,7 @@ impl DefWithBody {
         let Some(id) = self.id() else {
             return String::new();
         };
-        let body = db.mir_body(id.into());
+        let body = mir::mir_body(db, id.into());
         match body {
             Ok(body) => body.pretty_print(db, self.module(db).krate(db).to_display_target(db)),
             Err(e) => format!("error:\n{e:?}"),
@@ -1844,7 +1842,8 @@ impl Function {
                 "evaluation of builtin derive impl methods is not supported".to_owned(),
             )));
         };
-        let body = db.monomorphized_mir_body(
+        let body = mir::monomorphized_mir_body(
+            db,
             id.into(),
             GenericArgs::empty().store(),
             ParamEnvAndCrate {
@@ -2126,11 +2125,9 @@ impl Const {
     /// Evaluate the constant.
     pub fn eval(self, db: &dyn HirDatabase) -> Result<EvaluatedConst<'_>, ConstEvalError<'_>> {
         let ty = db.value_ty(self.id.into()).unwrap().instantiate_identity().skip_norm_wip();
-        db.const_eval(self.id, GenericArgs::empty(), None).map(|it| EvaluatedConst {
-            allocation: it,
-            def: self.id.into(),
-            ty,
-        })
+        hir_ide::consteval::const_eval(db, self.id, GenericArgs::empty(), None)
+            .map(|it| EvaluatedConst { allocation: it, def: self.id.into(), ty })
+            .map_err(Clone::clone)
     }
 }
 
@@ -2142,7 +2139,7 @@ impl HasVisibility for Const {
 
 pub struct EvaluatedConst<'db> {
     def: InferBodyId<'db>,
-    allocation: hir_ide::next_solver::Allocation<'db>,
+    allocation: hir_ide::allocation::Allocation<'db>,
     ty: Ty<'db>,
 }
 
@@ -2207,11 +2204,9 @@ impl Static {
     /// Evaluate the static initializer.
     pub fn eval(self, db: &dyn HirDatabase) -> Result<EvaluatedConst<'_>, ConstEvalError<'_>> {
         let ty = db.value_ty(self.id.into()).unwrap().instantiate_identity().skip_norm_wip();
-        db.const_eval_static(self.id).map(|it| EvaluatedConst {
-            allocation: it,
-            def: self.id.into(),
-            ty,
-        })
+        hir_ide::consteval::const_eval_static(db, self.id)
+            .map(|it| EvaluatedConst { allocation: it, def: self.id.into(), ty })
+            .map_err(Clone::clone)
     }
 }
 

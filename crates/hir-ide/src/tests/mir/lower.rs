@@ -1,3 +1,4 @@
+use hir_mir::mir::mir_body;
 use test_fixture::WithFixture;
 
 use crate::{db::HirDatabase, setup_tracing, test_db::TestDB};
@@ -15,7 +16,7 @@ fn lower_mir(#[rust_analyzer::rust_fixture] ra_fixture: &str) {
             _ => None,
         });
         for func in funcs {
-            _ = db.mir_body(func.into());
+            _ = mir_body(&db, func.into());
         }
     })
 }

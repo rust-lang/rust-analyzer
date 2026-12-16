@@ -4,18 +4,15 @@
 use std::cmp::{self, Ordering};
 
 use hir_def::{attrs::AttrFlags, signatures::FunctionSignature};
+use hir_ty::{db::DropGlue, next_solver::Region};
 use rustc_abi::ExternAbi;
 use rustc_type_ir::inherent::{GenericArgs as _, IntoKind, SliceLike, Ty as _};
 use stdx::never;
 
-use crate::{
-    db::DropGlue,
-    mir::eval::{
-        Address, AdtId, Arc, Evaluator, FunctionId, GenericArgs, HasModule, IntValue, Interval,
-        IntervalAndTy, IntervalOrOwned, IsSigned, ItemContainerId, Layout, Locals, Lookup,
-        MirEvalError, MirSpan, Mutability, Result, Ty, TyKind, from_bytes, not_supported, pad16,
-    },
-    next_solver::Region,
+use crate::mir::eval::{
+    Address, AdtId, Arc, Evaluator, FunctionId, GenericArgs, HasModule, IntValue, Interval,
+    IntervalAndTy, IntervalOrOwned, IsSigned, ItemContainerId, Layout, Locals, Lookup,
+    MirEvalError, MirSpan, Mutability, Result, Ty, TyKind, from_bytes, not_supported, pad16,
 };
 
 mod simd;

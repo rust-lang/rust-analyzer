@@ -13,6 +13,31 @@ rust-version.workspace = true
 doctest = false
 
 [dependencies]
+la-arena.workspace = true
+salsa.workspace = true
+smallvec.workspace = true
+indexmap.workspace = true
+rustc-hash.workspace = true
+either.workspace = true
+triomphe.workspace = true
+arrayvec.workspace = true
+itertools.workspace = true
+tracing.workspace = true
+oorandom = "11.1.5"
+rustc_apfloat.workspace = true
+
+ra-ap-rustc_ast_ir.workspace = true
+ra-ap-rustc_abi.workspace = true
+ra-ap-rustc_type_ir.workspace = true
+
+macros.workspace = true
+stdx.workspace = true
+intern.workspace = true
+span.workspace = true
+base-db.workspace = true
+syntax.workspace = true
+hir-def.workspace = true
+hir-expand.workspace = true
 hir-ty.workspace = true
 
 [features]

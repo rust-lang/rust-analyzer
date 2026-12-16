@@ -16,12 +16,8 @@ use rustc_type_ir::{
     TypeVisitable, TypeVisitableExt, WithCachedTypeInfo, inherent::IntoKind, relate::Relate,
 };
 
-use crate::{
-    ParamEnvAndCrate,
-    next_solver::{
-        AllocationData, ClauseKind, ParamEnv, impl_foldable_for_interned_slice,
-        impl_stored_interned, interned_slice,
-    },
+use crate::next_solver::{
+    ClauseKind, ParamEnv, impl_foldable_for_interned_slice, impl_stored_interned, interned_slice,
 };
 
 use super::{DbInterner, ErrorGuaranteed, GenericArgs, Ty};
@@ -104,20 +100,6 @@ impl<'db> Const<'db> {
 
     pub fn new_value(interner: DbInterner<'db>, valtree: ValTree<'db>, ty: Ty<'db>) -> Self {
         Const::new(interner, ConstKind::Value(ValueConst { ty, value: valtree }))
-    }
-
-    pub fn new_from_allocation(
-        interner: DbInterner<'db>,
-        allocation: &AllocationData<'db>,
-        param_env: ParamEnvAndCrate<'db>,
-    ) -> Self {
-        allocation_to_const(
-            interner,
-            allocation.ty,
-            &allocation.memory,
-            &allocation.memory_map,
-            param_env,
-        )
     }
 
     #[inline]

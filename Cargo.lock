@@ -961,7 +961,30 @@ dependencies = [
 name = "hir-mir"
 version = "0.0.0"
 dependencies = [
+ "arrayvec",
+ "base-db",
+ "either",
+ "hir-def",
+ "hir-expand",
  "hir-ty",
+ "indexmap",
+ "intern",
+ "itertools 0.15.0",
+ "la-arena 0.3.1",
+ "macros",
+ "oorandom",
+ "ra-ap-rustc_abi",
+ "ra-ap-rustc_ast_ir",
+ "ra-ap-rustc_type_ir",
+ "rustc-hash 2.1.2",
+ "rustc_apfloat",
+ "salsa",
+ "smallvec",
+ "span",
+ "stdx",
+ "syntax",
+ "tracing",
+ "triomphe",
 ]
 
 [[package]]
@@ -981,7 +1004,6 @@ dependencies = [
  "itertools 0.15.0",
  "la-arena 0.3.1",
  "macros",
- "oorandom",
  "petgraph",
  "ra-ap-rustc_abi",
  "ra-ap-rustc_ast_ir",

@@ -4,7 +4,6 @@ use hir_def::{AdtId, LocalFieldId, StructId, attrs::AttrFlags, layout::LayoutDat
 
 use hir_ty::{
     ParamEnvAndCrate, Representability,
-    consteval::try_const_usize,
     db::HirDatabase,
     layout::{Layout, LayoutError, RustcFieldIdx},
     next_solver::{
@@ -64,7 +63,7 @@ fn layout_of_simd_ty<'db>(
         return Err(LayoutError::InvalidSimdType);
     };
 
-    let e_len = try_const_usize(db, e_len).ok_or(LayoutError::HasErrorConst)? as u64;
+    let e_len = db.try_const_usize(e_len).ok_or(LayoutError::HasErrorConst)? as u64;
     let e_ly = db.layout_of_ty(e_ty.store(), env.store())?;
 
     let cx = LayoutCx::new(dl);
@@ -183,7 +182,7 @@ pub fn layout_of_ty_query(
             cx.calc.univariant(&fields, &ReprOptions::default(), kind)?
         }
         TyKind::Array(element, count) => {
-            let count = try_const_usize(db, count).ok_or(LayoutError::HasErrorConst)? as u64;
+            let count = db.try_const_usize(count).ok_or(LayoutError::HasErrorConst)? as u64;
             let element = db.layout_of_ty(element.store(), trait_env)?;
             cx.calc.array_like::<_, _, ()>(&element, Some(count))?
         }

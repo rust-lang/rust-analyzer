@@ -69,8 +69,10 @@ use super::{
     util::sizedness_constraint_for_ty,
 };
 
+#[macro_export]
+#[doc(hidden)]
 macro_rules! interned_slice {
-    ($storage:ident, $name:ident, $stored_name:ident, $default_types_field:ident, $ty_db:ty, $ty_static:ty $(,)?) => {
+    ($storage:ident, $name:ident, $stored_name:ident, $( $default_types_field:ident )?, $ty_db:ty, $ty_static:ty $(,)?) => {
         const _: () = {
             #[allow(unused_lifetimes)]
             fn _ensure_correct_types<'db: 'static>(v: $ty_db) -> $ty_static { v }
@@ -90,10 +92,12 @@ macro_rules! interned_slice {
         }
 
         impl<'db> $name<'db> {
-            #[inline]
-            pub fn empty() -> Self {
-                $crate::next_solver::default_types().empty.$default_types_field
-            }
+            $(
+                #[inline]
+                pub fn empty() -> Self {
+                    $crate::next_solver::default_types().empty.$default_types_field
+                }
+            )?
 
             #[inline]
             pub fn new_from_slice(slice: &[$ty_db]) -> Self {
@@ -201,8 +205,10 @@ macro_rules! interned_slice {
         $crate::next_solver::interner::impl_stored_interned_slice!($storage, $name, $stored_name);
     };
 }
-pub(crate) use interned_slice;
+pub use interned_slice;
 
+#[macro_export]
+#[doc(hidden)]
 macro_rules! impl_stored_interned_slice {
     ( $storage:ident, $name:ident, $stored_name:ident $(,)? ) => {
         #[derive(Clone, PartialEq, Eq, Hash)]
@@ -241,8 +247,10 @@ macro_rules! impl_stored_interned_slice {
         }
     };
 }
-pub(crate) use impl_stored_interned_slice;
+pub use impl_stored_interned_slice;
 
+#[macro_export]
+#[doc(hidden)]
 macro_rules! impl_foldable_for_interned_slice {
     ($name:ident) => {
         impl<'db> ::rustc_type_ir::TypeVisitable<DbInterner<'db>> for $name<'db> {
@@ -272,8 +280,10 @@ macro_rules! impl_foldable_for_interned_slice {
         }
     };
 }
-pub(crate) use impl_foldable_for_interned_slice;
+pub use impl_foldable_for_interned_slice;
 
+#[macro_export]
+#[doc(hidden)]
 macro_rules! impl_foldable_for_stored_type {
     ($name:ident) => {
         impl<'db> ::rustc_type_ir::TypeVisitable<DbInterner<'db>> for $name {
@@ -301,8 +311,10 @@ macro_rules! impl_foldable_for_stored_type {
         }
     };
 }
-pub(crate) use impl_foldable_for_stored_type;
+pub use impl_foldable_for_stored_type;
 
+#[macro_export]
+#[doc(hidden)]
 macro_rules! impl_stored_interned {
     ( $storage:ident, $name:ident, $stored_name:ident $(,)? ) => {
         #[derive(Clone, PartialEq, Eq, Hash, ::salsa::SalsaValue)]
@@ -337,7 +349,7 @@ macro_rules! impl_stored_interned {
         }
     };
 }
-pub(crate) use impl_stored_interned;
+pub use impl_stored_interned;
 
 /// This is a visitor trait that treats any interned thing specifically. Visitables are expected to call
 /// the trait's methods when encountering an interned. This is used to implement marking in GC.
@@ -2463,17 +2475,9 @@ impl WorldExposer for intern::GarbageCollector {
     }
 }
 
-/// # Safety
-///
-/// This cannot be called if there are some not-yet-recorded type values. Generally, if you have a mutable
-/// reference to the database, and there are no other database - then you can call this safely, but you
-/// also need to make sure to maintain the mutable reference while this is running.
-pub unsafe fn collect_ty_garbage() {
-    let mut gc = intern::GarbageCollector::default();
-
+pub fn add_gc_types(gc: &mut intern::GarbageCollector) {
     gc.add_storage::<super::consts::ConstInterned>();
     gc.add_storage::<super::consts::ValTreeInterned>();
-    gc.add_storage::<super::allocation::AllocationInterned>();
     gc.add_storage::<PatternInterned>();
     gc.add_storage::<super::opaques::ExternalConstraintsInterned>();
     gc.add_storage::<super::predicate::PredicateInterned>();
@@ -2492,15 +2496,10 @@ pub unsafe fn collect_ty_garbage() {
     gc.add_slice_storage::<super::predicate::BoundExistentialPredicatesStorage>();
     gc.add_slice_storage::<super::region::RegionAssumptionsStorage>();
     gc.add_slice_storage::<super::ty::TysStorage>();
-    gc.add_slice_storage::<crate::mir::ProjectionStorage>();
-
-    // SAFETY:
-    //  - By our precondition, there are no unrecorded types.
-    //  - We implement `GcInternedVisit` and `GcInternedSliceVisit` correctly for all types.
-    //  - We added all storages (FIXME: it's too easy to forget to add a new storage here).
-    unsafe { gc.collect() };
 }
 
+#[macro_export]
+#[doc(hidden)]
 macro_rules! impl_gc_visit {
     ( $($ty:ty),* $(,)? ) => {
         $(
@@ -2513,11 +2512,11 @@ macro_rules! impl_gc_visit {
         )*
     };
 }
+pub use impl_gc_visit;
 
 impl_gc_visit!(
     super::consts::ConstInterned,
     super::consts::ValTreeInterned,
-    super::allocation::AllocationInterned,
     PatternInterned,
     super::opaques::ExternalConstraintsInterned,
     super::predicate::PredicateInterned,
@@ -2526,6 +2525,8 @@ impl_gc_visit!(
     super::predicate::ClausesCachedTypeInfo,
 );
 
+#[macro_export]
+#[doc(hidden)]
 macro_rules! impl_gc_visit_slice {
     ( $($ty:ty),* $(,)? ) => {
         $(
@@ -2543,6 +2544,7 @@ macro_rules! impl_gc_visit_slice {
         )*
     };
 }
+pub use impl_gc_visit_slice;
 
 impl_gc_visit_slice!(
     super::predicate::ClausesStorage,
@@ -2557,5 +2559,4 @@ impl_gc_visit_slice!(
     super::region::RegionAssumptionsStorage,
     super::ty::TysStorage,
     super::consts::ConstsStorage,
-    crate::mir::ProjectionStorage,
 );

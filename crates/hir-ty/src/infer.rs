@@ -17,7 +17,7 @@
 
 mod autoderef;
 mod callee;
-pub(crate) mod cast;
+pub mod cast;
 pub(crate) mod closure;
 mod coerce;
 pub(crate) mod diagnostics;

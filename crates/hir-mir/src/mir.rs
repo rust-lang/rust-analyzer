@@ -1,10 +1,36 @@
 //! MIR definitions and implementation
 
-use std::{fmt::Display, iter};
+mod eval;
+mod lower;
+mod monomorphization;
+
+pub use self::{
+    eval::{
+        Evaluator, IsSigned, MirEvalError, VTableMap, interpret_mir, pad16,
+        render_const_using_debug_impl,
+    },
+    lower::{
+        MirLowerError, lower_body_to_mir, lower_to_mir_with_store, mir_body, mir_body_for_closure,
+    },
+    monomorphization::{monomorphized_mir_body, monomorphized_mir_body_for_closure},
+};
+
+use std::{fmt::Display, iter, mem::ManuallyDrop, sync::OnceLock};
 
 use hir_def::{
-    FieldId, LocalFieldId, StaticId, UnionId, VariantId,
+    CallableDefId, FieldId, LocalFieldId, StaticId, UnionId, VariantId,
     hir::{BindingId, Expr, ExprId, Ordering, PatId},
+};
+use hir_ty::{
+    InferBodyId, InferenceResult, PointerCast,
+    db::{HirDatabase, InternedClosureId},
+    next_solver::{
+        DbInterner, ErrorGuaranteed, GenericArgs, ParamEnv, StoredConst, StoredGenericArgs,
+        StoredTy, Ty, TyKind, impl_gc_visit_slice,
+        infer::{InferCtxt, traits::ObligationCause},
+        interned_slice,
+        obligation_ctxt::ObligationCtxt,
+    },
 };
 use la_arena::{Arena, ArenaMap, Idx, RawIdx};
 use macros::{TypeFoldable, TypeVisitable};
@@ -18,32 +44,8 @@ use smallvec::{SmallVec, smallvec};
 use stdx::impl_from;
 
 use crate::{
-    CallableDefId, InferBodyId, InferenceResult, MemoryMap, ThinFxHashMap,
-    db::{HirDatabase, InternedClosureId},
-    infer::PointerCast,
-    next_solver::{
-        Allocation, AllocationData, DbInterner, ErrorGuaranteed, GenericArgs, ParamEnv,
-        StoredAllocation, StoredConst, StoredGenericArgs, StoredTy, Ty, TyKind,
-        infer::{InferCtxt, traits::ObligationCause},
-        interned_slice,
-        obligation_ctxt::ObligationCtxt,
-    },
-};
-
-mod eval;
-mod lower;
-mod monomorphization;
-
-pub use eval::{
-    Evaluator, IsSigned, MirEvalError, VTableMap, interpret_mir, pad16,
-    render_const_using_debug_impl,
-};
-pub use lower::{
-    MirLowerError, lower_body_to_mir, lower_to_mir_with_store, mir_body_for_closure_query,
-    mir_body_query,
-};
-pub use monomorphization::{
-    monomorphized_mir_body_for_closure_query, monomorphized_mir_body_query,
+    MemoryMap, ThinFxHashMap,
+    allocation::{Allocation, AllocationData, StoredAllocation},
 };
 
 pub type BasicBlockId = Idx<BasicBlock>;
@@ -215,13 +217,25 @@ pub type PlaceElem = ProjectionElem<LocalId>;
 
 // SAFETY: the type doesn't contain interned data, and so the impl
 // can be a no-op
-unsafe impl<W: crate::next_solver::WorldExposer> GenericTypeVisitable<W> for PlaceElem {
+unsafe impl<W: hir_ty::next_solver::WorldExposer> GenericTypeVisitable<W> for PlaceElem {
     fn generic_visit_with(&self, _: &mut W) {}
 }
 
-interned_slice!(ProjectionStorage, Projection, StoredProjection, projection, PlaceElem, PlaceElem);
+interned_slice!(ProjectionStorage, Projection, StoredProjection, , PlaceElem, PlaceElem);
+impl_gc_visit_slice!(ProjectionStorage);
 
 impl<'db> Projection<'db> {
+    #[inline]
+    pub fn empty() -> Projection<'db> {
+        static EMPTY: OnceLock<Projection<'static>> = OnceLock::new();
+        *EMPTY.get_or_init(|| {
+            let p = Projection::new_from_slice_no_empty_check(&[]);
+            // We need to increase the refcount (forever), so that the types won't be freed.
+            let p = ManuallyDrop::new(p.store());
+            p.as_ref()
+        })
+    }
+
     pub fn project(self, projection: PlaceElem) -> Projection<'db> {
         Projection::new_from_iter(self.as_slice().iter().copied().chain([projection]))
     }
@@ -665,13 +679,13 @@ impl BorrowKind {
         }
     }
 
-    fn from_hir(bk: crate::infer::closure::analysis::BorrowKind) -> Self {
+    fn from_hir(bk: hir_ty::closure_analysis::BorrowKind) -> Self {
         match bk {
-            crate::closure_analysis::BorrowKind::Immutable => Self::Shared,
-            crate::closure_analysis::BorrowKind::UniqueImmutable => {
+            hir_ty::closure_analysis::BorrowKind::Immutable => Self::Shared,
+            hir_ty::closure_analysis::BorrowKind::UniqueImmutable => {
                 Self::Mut { kind: MutBorrowKind::ClosureCapture }
             }
-            crate::closure_analysis::BorrowKind::Mutable => {
+            hir_ty::closure_analysis::BorrowKind::Mutable => {
                 Self::Mut { kind: MutBorrowKind::Default }
             }
         }
@@ -1020,7 +1034,7 @@ pub struct MirBody<'db> {
     pub start_block: BasicBlockId,
     pub owner: InferBodyId<'db>,
     pub binding_locals: ArenaMap<BindingId, LocalId>,
-    pub upvar_locals: ThinFxHashMap<BindingId, Vec<(LocalId, crate::closure_analysis::Place)>>,
+    pub upvar_locals: ThinFxHashMap<BindingId, Vec<(LocalId, hir_ty::closure_analysis::Place)>>,
     pub param_locals: Vec<LocalId>,
     /// This field stores the closures directly owned by this body. It is used
     /// in traversing every mir body.

@@ -1,6 +1,10 @@
 use base_db::all_crates;
 use hir_def::signatures::ConstSignature;
 use hir_expand::EditionedFileId;
+use hir_mir::{
+    allocation::Allocation,
+    consteval::{allocation_as_usize, const_eval},
+};
 use rustc_apfloat::{
     Float,
     ieee::{Half as f16, Quad as f128},
@@ -10,12 +14,10 @@ use test_utils::skip_slow_tests;
 
 use crate::{
     MemoryMap,
-    consteval::allocation_as_usize,
-    db::HirDatabase,
     display::DisplayTarget,
     mir::{IsSigned, pad16},
     mir_pretty::{MirEvalErrorPretty as _, MirLowerErrorPretty as _},
-    next_solver::{Allocation, GenericArgs},
+    next_solver::GenericArgs,
     setup_tracing,
     test_db::TestDB,
 };
@@ -48,7 +50,7 @@ fn check_fail(
             assert!(
                 error(simplify(e.clone())),
                 "Actual error was: {}\n{e:?}",
-                pretty_print_err(e.clone(), &db)
+                pretty_print_err(e, &db)
             )
         }
     })
@@ -102,7 +104,7 @@ fn check_answer(
     });
 }
 
-fn pretty_print_err(e: ConstEvalError<'_>, db: &TestDB) -> String {
+fn pretty_print_err(e: &ConstEvalError<'_>, db: &TestDB) -> String {
     let mut err = String::new();
     let span_formatter = |file, range| format!("{file:?} {range:?}");
     let display_target =
@@ -119,7 +121,7 @@ fn pretty_print_err(e: ConstEvalError<'_>, db: &TestDB) -> String {
     err
 }
 
-fn eval_goal(db: &TestDB, file_id: EditionedFileId) -> Result<Allocation<'_>, ConstEvalError<'_>> {
+fn eval_goal(db: &TestDB, file_id: EditionedFileId) -> Result<Allocation<'_>, &ConstEvalError<'_>> {
     let _tracing = setup_tracing();
     let module_id = db.module_for_file(file_id.file_id(db));
     let def_map = module_id.def_map(db);
@@ -143,7 +145,7 @@ fn eval_goal(db: &TestDB, file_id: EditionedFileId) -> Result<Allocation<'_>, Co
             _ => None,
         })
         .expect("No const named GOAL found in the test");
-    db.const_eval(const_id, GenericArgs::empty(), None)
+    const_eval(db, const_id, GenericArgs::empty(), None)
 }
 
 #[test]

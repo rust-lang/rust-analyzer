@@ -8,7 +8,6 @@ use rustc_hash::FxHashSet;
 use rustc_type_ir::inherent::{AdtDef, GenericArgs as _, IntoKind};
 
 use hir_ty::{
-    consteval,
     db::{DropGlue, HirDatabase},
     method_resolution::TraitImpls,
     next_solver::{
@@ -110,7 +109,7 @@ fn has_drop_glue_impl<'db>(
             .max()
             .unwrap_or(DropGlue::None),
         TyKind::Array(ty, len) => {
-            if consteval::try_const_usize(db, len) == Some(0) {
+            if db.try_const_usize(len) == Some(0) {
                 // Arrays of size 0 don't have drop glue.
                 return DropGlue::None;
             }

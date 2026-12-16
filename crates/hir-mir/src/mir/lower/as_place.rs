@@ -4,10 +4,7 @@ use hir_def::FunctionId;
 use rustc_type_ir::inherent::Region as _;
 
 use super::*;
-use crate::{
-    mir::{MutBorrowKind, Operand, OperandKind},
-    next_solver::Region,
-};
+use crate::mir::{MutBorrowKind, Operand, OperandKind};
 
 impl<'db> MirLowerCtx<'_, 'db> {
     fn lower_expr_to_some_place_without_adjust(

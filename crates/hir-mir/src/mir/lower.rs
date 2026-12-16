@@ -5,8 +5,8 @@ use std::{iter, mem};
 use arrayvec::ArrayVec;
 use base_db::Crate;
 use hir_def::{
-    AdtId, DefWithBodyId, EnumVariantId, ExpressionStoreOwnerId, GenericParamId, HasModule,
-    ItemContainerId, LocalFieldId, Lookup, TraitId,
+    AdtId, CallableDefId, DefWithBodyId, EnumVariantId, ExpressionStoreOwnerId, GenericParamId,
+    HasModule, ItemContainerId, LocalFieldId, Lookup, TraitId,
     expr_store::{Body, ExpressionStore, HygieneId, body::Param, path::Path},
     hir::{
         ArithOp, Array, BinaryOp, BindingAnnotation, BindingId, ClosureKind, ExprId, ExprOrPatId,
@@ -18,6 +18,23 @@ use hir_def::{
     signatures::{ConstSignature, EnumSignature, FunctionSignature, StaticSignature},
 };
 use hir_expand::name::Name;
+use hir_ty::{
+    Adjust, Adjustment, AutoBorrow, InferBodyId, ParamEnvAndCrate,
+    cast::CastTy,
+    closure_analysis::{
+        CaptureSourceStack, CapturedPlace, Place as HirPlace, PlaceBase as HirPlaceBase,
+        ProjectionKind as HirProjectionKind, UpvarCapture,
+    },
+    db::{GeneralConstId, HirDatabase, InternedClosure, InternedClosureId},
+    generics::generics,
+    layout::LayoutError,
+    method_resolution::CandidateId,
+    next_solver::{
+        Const, DbInterner, ParamConst, ParamEnv, Region, StoredGenericArgs, StoredTy, TyKind,
+        TypingEnv, TypingMode, UnevaluatedConst, UnevaluatedConstKind,
+        infer::{DbInternerInferExt, InferCtxt},
+    },
+};
 use itertools::{EitherOrBoth, Itertools};
 use la_arena::{ArenaMap, RawIdx};
 use rustc_apfloat::Float;
@@ -27,30 +44,14 @@ use salsa::SalsaValue;
 use span::Edition;
 
 use crate::{
-    Adjust, Adjustment, AutoBorrow, CallableDefId, InferBodyId, ParamEnvAndCrate, ThinFxHashMap,
-    consteval::ConstEvalError,
-    db::{GeneralConstId, HirDatabase, InternedClosure, InternedClosureId},
-    generics::generics,
-    infer::{
-        CaptureSourceStack, CapturedPlace, UpvarCapture,
-        cast::CastTy,
-        closure::analysis::expr_use_visitor::{
-            Place as HirPlace, PlaceBase as HirPlaceBase, ProjectionKind as HirProjectionKind,
-        },
-    },
-    layout::LayoutError,
-    method_resolution::CandidateId,
+    ThinFxHashMap,
+    consteval::{ConstEvalError, const_eval_discriminant},
     mir::{
         AggregateKind, Arena, BasicBlock, BasicBlockId, BinOp, BorrowKind, CastKind, Expr,
         FieldIndex, GenericArgs, Idx, InferenceResult, Local, LocalId, MemoryMap, MirBody, MirSpan,
         Mutability, Operand, PlaceElem, PointerCast, Projection, ProjectionElem, Rvalue, Statement,
         StatementKind, StoredPlace, SwitchTargets, Terminator, TerminatorKind, Ty, UnOp, VariantId,
         return_slot,
-    },
-    next_solver::{
-        Const, DbInterner, ParamConst, ParamEnv, Region, StoredGenericArgs, StoredTy, TyKind,
-        TypingEnv, TypingMode, UnevaluatedConst, UnevaluatedConstKind,
-        infer::{DbInternerInferExt, InferCtxt},
     },
 };
 
@@ -84,7 +85,7 @@ struct MirLowerCtx<'a, 'db> {
     db: &'db dyn HirDatabase,
     store: &'a ExpressionStore,
     infer: &'a InferenceResult<'db>,
-    types: &'db crate::next_solver::DefaultAny<'db>,
+    types: &'db hir_ty::next_solver::DefaultAny<'db>,
     resolver: Resolver<'db>,
     drop_scopes: Vec<DropScope>,
     env: ParamEnv<'db>,
@@ -126,6 +127,12 @@ pub enum MirLowerError<'db> {
 
     // monomorphization errors:
     GenericArgNotProvided(GenericParamId, StoredGenericArgs),
+}
+
+impl<'db> From<&MirLowerError<'db>> for MirLowerError<'db> {
+    fn from(value: &MirLowerError<'db>) -> Self {
+        value.clone()
+    }
 }
 
 /// A token to ensuring that each drop scope is popped at most once, thanks to the compiler that checks moves.
@@ -224,7 +231,7 @@ impl<'a, 'db> MirLowerCtx<'a, 'db> {
             db,
             infer,
             store,
-            types: crate::next_solver::default_types(),
+            types: hir_ty::next_solver::default_types(),
             owner,
             store_owner,
             resolver,
@@ -1852,7 +1859,7 @@ impl<'a, 'db> MirLowerCtx<'a, 'db> {
     }
 
     fn const_eval_discriminant(&self, variant: EnumVariantId) -> Result<'db, i128> {
-        let r = self.db.const_eval_discriminant(variant);
+        let r = const_eval_discriminant(self.db, variant);
         match r {
             Ok(r) => Ok(r),
             Err(e) => {
@@ -2006,7 +2013,7 @@ fn cast_kind<'db>(
 }
 
 #[salsa::tracked(returns(as_ref), cycle_result = mir_body_for_closure_cycle_result)]
-pub fn mir_body_for_closure_query<'db>(
+pub fn mir_body_for_closure<'db>(
     db: &'db dyn HirDatabase,
     closure: InternedClosureId<'db>,
 ) -> Result<'db, MirBody<'db>> {
@@ -2016,7 +2023,7 @@ pub fn mir_body_for_closure_query<'db>(
     let Expr::Closure { args, body: root, .. } = &store[expr] else {
         implementation_error!("closure expression is not closure");
     };
-    let crate::next_solver::TyKind::Closure(_, substs) = infer.expr_ty(expr).kind() else {
+    let TyKind::Closure(_, substs) = infer.expr_ty(expr).kind() else {
         implementation_error!("closure expression is not closure");
     };
     let kind = substs.as_closure().kind();
@@ -2166,10 +2173,7 @@ pub fn mir_body_for_closure_query<'db>(
 }
 
 #[salsa::tracked(returns(as_ref), cycle_result = mir_body_cycle_result)]
-pub fn mir_body_query<'db>(
-    db: &'db dyn HirDatabase,
-    def: InferBodyId<'db>,
-) -> Result<'db, MirBody<'db>> {
+pub fn mir_body<'db>(db: &'db dyn HirDatabase, def: InferBodyId<'db>) -> Result<'db, MirBody<'db>> {
     let krate = def.krate(db);
     let edition = krate.data(db).edition;
     let detail = match def {
@@ -2191,7 +2195,7 @@ pub fn mir_body_query<'db>(
         }
         InferBodyId::AnonConstId(_) => "{const}".to_owned(),
     };
-    let _p = tracing::info_span!("mir_body_query", ?detail).entered();
+    let _p = tracing::info_span!("mir_body", ?detail).entered();
     let (store, root_expr, self_param, params) = match def {
         InferBodyId::DefWithBodyId(def) => {
             let body = Body::of(db, def);

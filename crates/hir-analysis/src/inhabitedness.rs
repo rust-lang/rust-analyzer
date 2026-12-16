@@ -8,7 +8,6 @@ use rustc_hash::FxHashSet;
 use rustc_type_ir::{TypeSuperVisitable, TypeVisitable, TypeVisitor, inherent::IntoKind};
 
 use hir_ty::{
-    consteval::try_const_usize,
     db::HirDatabase,
     next_solver::{
         DbInterner, EarlyBinder, GenericArgs, ParamEnv, Ty, TyKind, TypingEnv,
@@ -87,7 +86,7 @@ impl<'db> TypeVisitor<DbInterner<'db>> for UninhabitedFrom<'_, 'db> {
             TyKind::Adt(adt, subst) => self.visit_adt(adt.def_id(), subst),
             TyKind::Never => BREAK_VISIBLY_UNINHABITED,
             TyKind::Tuple(..) => ty.super_visit_with(self),
-            TyKind::Array(item_ty, len) => match try_const_usize(self.infcx.interner.db, len) {
+            TyKind::Array(item_ty, len) => match self.infcx.interner.db.try_const_usize(len) {
                 Some(0) | None => CONTINUE_OPAQUELY_INHABITED,
                 Some(1..) => item_ty.visit_with(self),
             },
