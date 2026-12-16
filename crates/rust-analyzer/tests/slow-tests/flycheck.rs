@@ -203,6 +203,113 @@ fn main() {}
 }
 
 #[test]
+fn test_flycheck_dependent_workspace_with_package_checks() {
+    check_dependent_workspace(true);
+}
+
+#[test]
+fn test_flycheck_dependent_workspace_with_save_disabled() {
+    check_dependent_workspace(false);
+}
+
+fn check_dependent_workspace(check_on_save: bool) {
+    if skip_slow_tests() {
+        return;
+    }
+
+    let server = Project::with_fixture(
+        r#"
+//- /a/Cargo.toml
+[package]
+name = "a"
+version = "0.0.0"
+
+//- /a/rust-analyzer.toml
+check.workspace = false
+
+//- /a/src/lib.rs
+pub fn f() {}
+
+//- /b/Cargo.toml
+[package]
+name = "b"
+version = "0.0.0"
+
+[dependencies]
+a = { path = "../a" }
+
+//- /b/rust-analyzer.toml
+checkOnSave = true
+check.ignore = []
+check.overrideCommand = ["rustc", "--error-format=json", "--crate-type=lib", "--emit=metadata", "--cfg", "from_b", "{saved_file}"]
+
+//- /b/src/lib.rs
+pub fn g() { a::f(); }
+"#,
+    )
+    .root("a")
+    .root("b")
+    .with_config(serde_json::json!({
+        "checkOnSave": check_on_save,
+        "check": {
+            "ignore": ["unused_variables"],
+            "overrideCommand": ["rustc", "--error-format=json", "--crate-type=lib", "--emit=metadata", "{saved_file}"]
+        }
+    }))
+    .server()
+    .wait_until_workspace_is_loaded();
+
+    // Only B enables this code and reports the lint on a file in A.
+    server.write_file_and_save("a/src/lib.rs", "pub fn f() { #[cfg(from_b)] let x = 1; }".to_owned());
+    let diagnostics = server.wait_for_diagnostics();
+    assert!(
+        diagnostics.diagnostics.iter().any(|d| message_contains(&d.message, "unused variable")),
+        "expected the dependent workspace's diagnostic, got: {:?}",
+        diagnostics.diagnostics,
+    );
+}
+
+#[test]
+fn test_flycheck_external_workspace_member() {
+    if skip_slow_tests() {
+        return;
+    }
+
+    let server = Project::with_fixture(
+        r#"
+//- /workspace/Cargo.toml
+[workspace]
+members = ["../sibling"]
+
+//- /workspace/rust-analyzer.toml
+check.workspace = false
+check.overrideCommand = ["rustc", "--error-format=json", "--crate-type=lib", "{saved_file}"]
+
+//- /sibling/Cargo.toml
+[package]
+name = "sibling"
+version = "0.0.0"
+workspace = "../workspace"
+
+//- /sibling/src/lib.rs
+pub fn f() {}
+"#,
+    )
+    .root("workspace")
+    .with_config(serde_json::json!({ "checkOnSave": true }))
+    .server()
+    .wait_until_workspace_is_loaded();
+
+    server.write_file_and_save("sibling/src/lib.rs", r#"compile_error!("package check");"#.to_owned());
+    let diagnostics = server.wait_for_diagnostics();
+    assert!(
+        diagnostics.diagnostics.iter().any(|d| message_contains(&d.message, "package check")),
+        "expected a package check for the external member, got: {:?}",
+        diagnostics.diagnostics,
+    );
+}
+
+#[test]
 fn test_flycheck_diagnostics_with_override_command_cleared_after_fix() {
     if skip_slow_tests() {
         return;

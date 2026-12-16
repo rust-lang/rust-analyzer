@@ -8,9 +8,9 @@ concurrency:
   group: verify-23822-${{ github.sha }}
   cancel-in-progress: true
 jobs:
-  windows:
+  control:
     if: github.repository == 'marknefedov/rust-analyzer'
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     timeout-minutes: 35
     env:
       CARGO_PROFILE_TEST_DEBUG: 0
@@ -24,7 +24,16 @@ jobs:
       - run: |
           rustup update stable --no-self-update
           rustup default stable
-          rustup component add rust-src
-      - run: cargo test --locked -p rust-analyzer --lib user_config_accepts_workspace_settings
-      - name: Run both Flycheck regressions on Windows
-        run: cargo test --locked -p rust-analyzer --test slow-tests -- --test-threads=1 test_flycheck_workspace_override_command ratoml_reload_flycheck_with_multiple_workspaces
+          rustup component add rust-src rustfmt
+      - name: Confirm the saved file cannot trigger the expected checks before the fix
+        shell: bash
+        run: |
+          # Bound the wait for deliberately missing diagnostics in this control only.
+          sed -i 's/Duration::from_secs(120)/Duration::from_secs(15)/' crates/rust-analyzer/tests/slow-tests/support.rs
+          cargo fmt -p rust-analyzer -- --check || true
+          status=0
+          cargo test --locked -p rust-analyzer --test slow-tests -- --test-threads=3 test_flycheck_dependent_workspace test_flycheck_external_workspace_member > "$RUNNER_TEMP/control.log" 2>&1 || status=$?
+          tail -100 "$RUNNER_TEMP/control.log"
+          test "$status" -ne 0
+          grep -q 'timeout while waiting for diagnostics' "$RUNNER_TEMP/control.log"
+          grep -q '0 passed; 3 failed' "$RUNNER_TEMP/control.log"
