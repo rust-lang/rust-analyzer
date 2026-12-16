@@ -22,7 +22,6 @@ extern crate self as hir_ty;
 pub mod builtin_derive;
 pub mod generics;
 mod infer;
-pub mod inhabitedness;
 pub mod layout;
 mod lower;
 pub mod next_solver;

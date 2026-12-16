@@ -8,6 +8,8 @@ extern crate ra_ap_rustc_type_ir as rustc_type_ir;
 pub mod drop;
 pub mod dyn_compatibility;
 #[doc(hidden)]
+pub mod inhabitedness;
+#[doc(hidden)]
 pub mod layout;
 #[doc(hidden)]
 pub mod specialization;
@@ -64,6 +66,27 @@ macro_rules! impl_db_methods {
             static DEFAULT: LazyLock<TargetDataLayout> = LazyLock::new(TargetDataLayout::default);
 
             $crate::layout::target_data_layout_query(self, krate).unwrap_or_else(|_| &*DEFAULT)
+        }
+
+        fn is_ty_uninhabited_from<'db>(
+            &'db self,
+            env: TypingEnv<'db>,
+            ty: Ty<'db>,
+            target_mod: ModuleId,
+        ) -> bool {
+            $crate::inhabitedness::is_ty_uninhabited_from(self, env, ty, target_mod)
+        }
+
+        fn is_enum_variant_uninhabited_from<'db>(
+            &'db self,
+            env: TypingEnv<'db>,
+            variant: EnumVariantId,
+            subst: GenericArgs<'db>,
+            target_mod: ModuleId,
+        ) -> bool {
+            $crate::inhabitedness::is_enum_variant_uninhabited_from(
+                self, env, variant, subst, target_mod,
+            )
         }
     };
 }

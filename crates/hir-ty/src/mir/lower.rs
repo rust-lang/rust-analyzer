@@ -38,7 +38,6 @@ use crate::{
             Place as HirPlace, PlaceBase as HirPlaceBase, ProjectionKind as HirProjectionKind,
         },
     },
-    inhabitedness::is_ty_uninhabited_from,
     layout::LayoutError,
     method_resolution::CandidateId,
     mir::{
@@ -50,7 +49,7 @@ use crate::{
     },
     next_solver::{
         Const, DbInterner, ParamConst, ParamEnv, Region, StoredGenericArgs, StoredTy, TyKind,
-        TypingMode, UnevaluatedConst, UnevaluatedConstKind,
+        TypingEnv, TypingMode, UnevaluatedConst, UnevaluatedConstKind,
         infer::{DbInternerInferExt, InferCtxt},
     },
 };
@@ -246,6 +245,14 @@ impl<'a, 'db> MirLowerCtx<'a, 'db> {
     #[inline]
     fn lang_items(&self) -> &'db LangItems {
         self.infcx.interner.lang_items()
+    }
+
+    fn typing_env(&self) -> TypingEnv<'db> {
+        TypingEnv {
+            typing_mode: self.infcx.typing_mode_raw(),
+            krate: self.krate(),
+            param_env: self.env,
+        }
     }
 
     fn temp(&mut self, ty: Ty<'db>, current: BasicBlockId, span: MirSpan) -> Result<'db, LocalId> {
@@ -1653,11 +1660,10 @@ impl<'a, 'db> MirLowerCtx<'a, 'db> {
     }
 
     fn is_uninhabited(&self, expr_id: ExprId) -> bool {
-        is_ty_uninhabited_from(
-            &self.infcx,
+        self.db.is_ty_uninhabited_from(
+            self.typing_env(),
             self.infer.expr_ty(expr_id),
             self.owner.module(self.db),
-            self.env,
         )
     }
 
@@ -1872,7 +1878,7 @@ impl<'a, 'db> MirLowerCtx<'a, 'db> {
     }
 
     fn krate(&self) -> Crate {
-        self.owner.krate(self.db)
+        self.resolver.krate()
     }
 
     fn drop_until_scope(

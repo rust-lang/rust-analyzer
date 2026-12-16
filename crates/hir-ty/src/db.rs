@@ -338,6 +338,21 @@ pub trait HirDatabase: SourceDatabase + 'static {
 
     fn trait_is_dyn_compatible(&self, trait_: TraitId) -> bool;
 
+    fn is_ty_uninhabited_from<'db>(
+        &'db self,
+        env: TypingEnv<'db>,
+        ty: Ty<'db>,
+        target_mod: ModuleId,
+    ) -> bool;
+
+    fn is_enum_variant_uninhabited_from<'db>(
+        &'db self,
+        env: TypingEnv<'db>,
+        variant: EnumVariantId,
+        subst: GenericArgs<'db>,
+        target_mod: ModuleId,
+    ) -> bool;
+
     // endregion:hir-analysis
 }
 
