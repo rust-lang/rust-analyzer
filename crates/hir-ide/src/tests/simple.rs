@@ -4051,6 +4051,9 @@ fn main() {
     );
 }
 
+// FIXME(next-solver): incorporate https://github.com/rust-lang/rust/pull/167695;
+// then, this should become `'T::baz()': <{unknown} as Foo>::Gat<'?>`.
+// See https://github.com/rust-lang/rust-analyzer/pull/23702#issuecomment-7768697189
 #[test]
 fn regression_19734() {
     check_infer(
@@ -4070,7 +4073,7 @@ fn foo<T: Bar>() {
         expect![[r#"
             110..127 '{     ...z(); }': ()
             116..122 'T::baz': fn baz<T>() -> <{unknown} as Foo>::Gat<'?>
-            116..124 'T::baz()': <{unknown} as Foo>::Gat<'?>
+            116..124 'T::baz()': {unknown}
         "#]],
     );
 }

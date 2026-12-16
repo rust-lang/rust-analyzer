@@ -169,6 +169,10 @@ pub trait HirDatabase: SourceDatabase + 'static {
 
     /// Returns the type of the value of the given constant, or `None` if the `ValueTyDefId` is
     /// a `StructId` or `EnumVariantId` with a record constructor.
+    ///
+    /// If you have a [`ConstId`], consider using [`Self::type_for_const`];
+    /// if you have a [`StaticId`], consider using [`Self::type_for_static`]
+    /// -- both of them are infallible.
     fn value_ty<'db>(&'db self, def: ValueTyDefId) -> Option<EarlyBinder<'db, Ty<'db>>> {
         let db = self.as_dyn();
         crate::lower::value_ty(db, def)
