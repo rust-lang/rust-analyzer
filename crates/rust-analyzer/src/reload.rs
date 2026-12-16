@@ -16,6 +16,7 @@
 use std::{iter, mem, sync::atomic::AtomicUsize, time::Duration};
 
 use hir::{ChangeWithProcMacros, ProcMacrosBuilder};
+use ide::SourceRootId;
 use ide_db::{
     FxHashMap,
     base_db::{CrateGraphBuilder, ProcMacroLoadingError, ProcMacroPaths},
@@ -101,11 +102,14 @@ impl GlobalState {
             );
         }
 
+        let flycheck_changed = |root| self.config.flycheck(root) != old_config.flycheck(root);
         if self.config.linked_or_discovered_projects() != old_config.linked_or_discovered_projects()
         {
             let req = FetchWorkspaceRequest { path: None, force_crate_graph_reload: false };
             self.fetch_workspaces_queue.request_op("discovered projects changed".to_owned(), req)
-        } else if self.config.flycheck(None) != old_config.flycheck(None) {
+        } else if flycheck_changed(None)
+            || self.workspaces.iter().any(|ws| flycheck_changed(self.workspace_source_root(ws)))
+        {
             self.reload_flycheck();
         }
 
@@ -880,6 +884,13 @@ impl GlobalState {
         if buf.is_empty() { Ok(()) } else { Err(buf) }
     }
 
+    fn workspace_source_root(&self, ws: &ProjectWorkspace) -> Option<SourceRootId> {
+        // Use the same file set as the workspace TOML, even for virtual workspaces
+        // where no package lives at the workspace root.
+        let path = vfs::VfsPath::from(ws.workspace_root().join("rust-analyzer.toml"));
+        self.source_root_config.fsc.classify_path(&path).map(|id| SourceRootId(id as u32))
+    }
+
     fn reload_flycheck(&mut self) {
         let _p = tracing::info_span!("GlobalState::reload_flycheck").entered();
         let config = self.config.flycheck(None);
@@ -889,10 +900,12 @@ impl GlobalState {
             self.flycheck.iter().map(FlycheckHandle::generation).max().unwrap_or_default() + 1;
         let generation = Arc::new(AtomicUsize::new(next_gen));
 
+        // A session-wide `once` command has no individual workspace to resolve settings against.
         self.flycheck = match invocation_strategy {
             crate::flycheck::InvocationStrategy::Once => {
                 vec![FlycheckHandle::spawn(
                     0,
+                    None,
                     generation.clone(),
                     sender.clone(),
                     config,
@@ -910,8 +923,11 @@ impl GlobalState {
                     .iter()
                     .enumerate()
                     .filter_map(|(id, ws)| {
+                        let source_root = self.workspace_source_root(ws);
+                        let config = self.config.flycheck(source_root);
                         Some((
                             id,
+                            source_root,
                             match &ws.kind {
                                 ProjectWorkspaceKind::Cargo { cargo, .. }
                                 | ProjectWorkspaceKind::DetachedFile {
@@ -949,6 +965,7 @@ impl GlobalState {
                                 }
                                 ProjectWorkspaceKind::DetachedFile { .. } => return None,
                             },
+                            config,
                             ws.sysroot.root().map(ToOwned::to_owned),
                             ws.toolchain.clone(),
                         ))
@@ -956,15 +973,18 @@ impl GlobalState {
                     .map(
                         |(
                             id,
+                            source_root,
                             (config_json, root, manifest_path, target_dir, build_dir),
+                            config,
                             sysroot_root,
                             toolchain,
                         )| {
                             FlycheckHandle::spawn(
                                 id,
+                                source_root,
                                 generation.clone(),
                                 sender.clone(),
-                                config.clone(),
+                                config,
                                 config_json,
                                 sysroot_root,
                                 root.to_path_buf(),

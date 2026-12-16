@@ -398,16 +398,11 @@ impl GlobalState {
                                 self.prime_caches_queue
                                     .request_op("restart after cancellation".to_owned(), ());
                             } else {
-                                if self.config.check_on_save(None)
-                                    && self.config.flycheck_workspace(None)
-                                    && !self.fetch_build_data_queue.op_requested()
-                                {
+                                if !self.fetch_build_data_queue.op_requested() {
                                     // Priming finished; now run the deferred initial workspace flycheck
                                     // (kept off the critical path so `cargo check` doesn't contend with
                                     // cache priming for CPU).
-                                    self.flycheck
-                                        .iter()
-                                        .for_each(|flycheck| flycheck.restart_workspace(None));
+                                    self.restart_workspace_flychecks();
                                 }
                                 tracing::info!("cache priming completed successfully");
                             }
@@ -527,18 +522,13 @@ impl GlobalState {
                 if proc_macros_loaded {
                     self.prime_caches_queue.request_op("became quiescent".to_owned(), ());
                 }
-                if self.config.check_on_save(None)
-                    && self.config.flycheck_workspace(None)
-                    && !self.fetch_build_data_queue.op_requested()
+                if !self.fetch_build_data_queue.op_requested()
+                    && (!self.config.prefill_caches()
+                        || (proc_macros_loaded
+                            && !self.prime_caches_queue.op_in_progress()
+                            && !self.prime_caches_queue.op_requested()))
                 {
-                    if !self.config.prefill_caches() {
-                        self.flycheck.iter().for_each(|flycheck| flycheck.restart_workspace(None));
-                    } else if proc_macros_loaded
-                        && !self.prime_caches_queue.op_in_progress()
-                        && !self.prime_caches_queue.op_requested()
-                    {
-                        self.flycheck.iter().for_each(|flycheck| flycheck.restart_workspace(None));
-                    }
+                    self.restart_workspace_flychecks();
                 }
             }
 
@@ -1219,6 +1209,16 @@ impl GlobalState {
         }
     }
 
+    pub(crate) fn restart_workspace_flychecks(&self) {
+        for flycheck in self.flycheck.iter() {
+            if self.config.check_on_save(flycheck.source_root)
+                && self.config.flycheck_workspace(flycheck.source_root)
+            {
+                flycheck.restart_workspace(None);
+            }
+        }
+    }
+
     fn handle_flycheck_msg(&mut self, message: FlycheckMessage, cargo_finished: &mut bool) {
         match message {
             FlycheckMessage::AddDiagnostic {
@@ -1229,8 +1229,10 @@ impl GlobalState {
                 package_id,
             } => {
                 let snap = self.snapshot();
+                let source_root =
+                    self.flycheck.iter().find(|fc| fc.id() == id).and_then(|fc| fc.source_root);
                 let diagnostics = crate::diagnostics::flycheck_to_proto::map_rust_diagnostic_to_lsp(
-                    &self.config.diagnostics_map(None),
+                    &self.config.diagnostics_map(source_root),
                     diagnostic,
                     &workspace_root,
                     &snap,

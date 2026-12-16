@@ -1021,6 +1021,63 @@ fn main() {
 }
 
 #[test]
+fn ratoml_reload_flycheck_with_multiple_workspaces() {
+    if skip_slow_tests() {
+        return;
+    }
+
+    let mut project = RatomlTest::new(
+        vec![
+            r#"
+//- /a/Cargo.toml
+[package]
+name = "a"
+version = "0.0.0"
+"#,
+            r#"//- /a/src/main.rs
+fn main() {}
+"#,
+            r#"
+//- /a/rust-analyzer.toml
+check.extraEnv = { CHECK_NAME = "other" }
+"#,
+            r#"
+//- /b/Cargo.toml
+[package]
+name = "b"
+version = "0.0.0"
+"#,
+            r#"//- /b/src/main.rs
+fn main() {}
+"#,
+            r#"
+//- /b/rust-analyzer.toml
+check.extraEnv = { CHECK_NAME = "before" }
+"#,
+        ],
+        vec!["a", "b"],
+        Some(json!({
+            "checkOnSave": true,
+            "check": { "overrideCommand": ["rustc", "--error-format=json", "{saved_file}"] }
+        })),
+    );
+
+    project.edit(5, r#"check.extraEnv = { CHECK_NAME = "after" }"#.to_owned());
+    project.server.write_file_and_save(
+        "b/src/main.rs",
+        r#"fn main() { compile_error!(env!("CHECK_NAME")); }"#.to_owned(),
+    );
+    let diagnostics = project.server.wait_for_diagnostics();
+    assert!(
+        diagnostics.diagnostics.iter().any(|d| {
+            matches!(&d.message, lsp_types::Message::String(message) if message == "after")
+        }),
+        "expected the updated workspace environment, got: {:?}",
+        diagnostics.diagnostics,
+    );
+}
+
+#[test]
 fn ratoml_virtual_workspace() {
     if skip_slow_tests() {
         return;

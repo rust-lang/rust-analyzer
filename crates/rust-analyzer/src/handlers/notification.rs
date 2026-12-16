@@ -19,7 +19,7 @@ use vfs::{AbsPathBuf, ChangeKind, VfsPath};
 
 use crate::{
     config::{Config, ConfigChange},
-    flycheck::{InvocationStrategy, PackageSpecifier, Target},
+    flycheck::{FlycheckHandle, InvocationStrategy, PackageSpecifier, Target},
     global_state::{FetchWorkspaceRequest, GlobalState},
     lsp::{from_proto, utils::apply_document_changes},
     lsp_ext::{self, RunFlycheckParams},
@@ -212,14 +212,11 @@ pub(crate) fn handle_did_save_text_document(
             }
         }
 
-        if !state.config.check_on_save(Some(sr)) || run_flycheck(state, vfs_path) {
-            return Ok(());
+        if state.config.check_on_save(Some(sr)) {
+            run_flycheck(state, vfs_path, true);
         }
-    } else if state.config.check_on_save(None) && state.config.flycheck_workspace(None) {
-        // No specific flycheck was triggered, so let's trigger all of them.
-        for flycheck in state.flycheck.iter() {
-            flycheck.restart_workspace(None);
-        }
+    } else {
+        state.restart_workspace_flychecks();
     }
 
     Ok(())
@@ -319,22 +316,19 @@ pub(crate) fn handle_did_change_watched_files(
         }
     }
 
-    if trigger_flycheck && state.config.check_on_save(None) {
-        for flycheck in state.flycheck.iter() {
-            flycheck.restart_workspace(None);
-        }
+    if trigger_flycheck {
+        state.restart_workspace_flychecks();
     }
     Ok(())
 }
 
-fn run_flycheck(state: &mut GlobalState, vfs_path: VfsPath) -> bool {
+fn run_flycheck(state: &mut GlobalState, vfs_path: VfsPath, on_save: bool) -> bool {
     let _p = tracing::info_span!("run_flycheck").entered();
 
     let file_id = state.vfs.read().0.file_id(&vfs_path);
     if let Some((file_id, vfs::FileExcluded::No)) = file_id {
         let world = state.snapshot();
         let invocation_strategy = state.config.flycheck(None).invocation_strategy();
-        let may_flycheck_workspace = state.config.flycheck_workspace(None);
 
         let task: Box<dyn FnOnce() -> ide::Cancellable<()> + Send + UnwindSafe> =
             match invocation_strategy {
@@ -357,6 +351,9 @@ fn run_flycheck(state: &mut GlobalState, vfs_path: VfsPath) -> bool {
                 InvocationStrategy::PerWorkspace => {
                     Box::new(move || {
                         let saved_file = vfs_path.as_path().map(ToOwned::to_owned);
+                        let source_root = world.analysis.source_root_id(file_id)?;
+                        let may_flycheck_workspace =
+                            world.config.flycheck_workspace(Some(source_root));
                         let target = TargetSpec::for_file(&world, file_id)?.map(|it| {
                             let tgt_kind = it.target_kind();
                             let (tgt_name, root, package) = match it {
@@ -499,23 +496,28 @@ fn run_flycheck(state: &mut GlobalState, vfs_path: VfsPath) -> bool {
                                 ws_contains_file && !is_pkg_ws
                             });
 
-                        let mut workspace_check_triggered = false;
+                        let mut workspace_matched = false;
+                        let restart = |flycheck: &FlycheckHandle| {
+                            if world.config.flycheck_workspace(flycheck.source_root)
+                                && (!on_save || world.config.check_on_save(flycheck.source_root))
+                            {
+                                flycheck.restart_workspace(saved_file.clone());
+                            }
+                        };
                         // Find and trigger corresponding flychecks
                         'flychecks: for flycheck in world.flycheck.iter() {
                             for (id, _) in workspace_ids.clone() {
                                 if id == flycheck.id() {
-                                    workspace_check_triggered = true;
-                                    flycheck.restart_workspace(saved_file.clone());
+                                    workspace_matched = true;
+                                    restart(flycheck);
                                     continue 'flychecks;
                                 }
                             }
                         }
 
                         // No specific flycheck was triggered, so let's trigger all of them.
-                        if !workspace_check_triggered && package_workspace_idx.is_none() {
-                            for flycheck in world.flycheck.iter() {
-                                flycheck.restart_workspace(saved_file.clone());
-                            }
+                        if !workspace_matched && package_workspace_idx.is_none() {
+                            world.flycheck.iter().for_each(restart);
                         }
                         Ok(())
                     })
@@ -552,13 +554,13 @@ pub(crate) fn handle_run_flycheck(
     let _p = tracing::info_span!("handle_run_flycheck").entered();
     if let Some(text_document) = params.text_document
         && let Ok(vfs_path) = from_proto::vfs_path(&text_document.uri)
-        && run_flycheck(state, vfs_path)
+        && run_flycheck(state, vfs_path, false)
     {
         return Ok(());
     }
     // No specific flycheck was triggered, so let's trigger all of them.
-    if state.config.flycheck_workspace(None) {
-        for flycheck in state.flycheck.iter() {
+    for flycheck in state.flycheck.iter() {
+        if state.config.flycheck_workspace(flycheck.source_root) {
             flycheck.restart_workspace(None);
         }
     }
