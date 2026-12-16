@@ -8,48 +8,7 @@ concurrency:
   group: verify-23822-${{ github.sha }}
   cancel-in-progress: true
 jobs:
-  test:
-    if: github.repository == 'marknefedov/rust-analyzer'
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
-    defaults:
-      run:
-        shell: bash
-    timeout-minutes: 35
-    env:
-      CARGO_PROFILE_TEST_DEBUG: 0
-      CARGO_INCREMENTAL: 0
-      RUN_SLOW_TESTS: 1
-      RUST_BACKTRACE: short
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-        with:
-          persist-credentials: false
-      - run: |
-          rustup update stable --no-self-update
-          rustup default stable
-          rustup component add rust-src rustfmt clippy
-      - name: Check formatting
-        if: runner.os == 'Linux'
-        run: cargo fmt -p rust-analyzer -- --check
-      - name: Check dependent workspaces, external members and live configuration
-        run: |
-          cargo test --locked -p rust-analyzer --test slow-tests -- --test-threads=1 test_flycheck_dependent_workspace test_flycheck_external_workspace_member test_flycheck_workspace_override_command ratoml_reload_flycheck_with_multiple_workspaces
-      - name: Test validation on Windows
-        if: runner.os == 'Windows'
-        run: cargo test --locked -p rust-analyzer --lib user_config_accepts_workspace_settings
-      - name: Test the rust-analyzer crate
-        if: runner.os == 'Linux'
-        run: |
-          cargo test --locked -p rust-analyzer --lib
-          cargo test --locked -p rust-analyzer --test slow-tests -- --test-threads=1
-      - name: Run Clippy
-        if: runner.os == 'Linux'
-        run: cargo clippy --locked -p rust-analyzer --all-targets -- --cap-lints warn
-  once:
+  routing:
     if: github.repository == 'marknefedov/rust-analyzer'
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -66,44 +25,82 @@ jobs:
           rustup update stable --no-self-update
           rustup default stable
           rustup component add rust-src
-      - name: Observe the shared runner across a live change to workspace B
+      - name: Trace the saved-file requests sent to an unrelated Cargo workspace
         shell: bash
         run: |
-          # Instrument only the disposable checkout. Check both the command environment
-          # seen by rustc and the identity of the handle array before and after the edit.
+          # Observe scheduling before Flycheck can coalesce the two requests.
           python3 - <<'PY'
           from pathlib import Path
           base = Path("crates/rust-analyzer")
-          test = base / "tests/slow-tests/ratoml.rs"
-          source = test.read_text()
-          pre, main = source.split("fn ratoml_reload_flycheck_with_multiple_workspaces()", 1)
-          main = main.replace('"check": { "overrideCommand":', '"check": { "invocationStrategy": "once", "extraEnv": {"CHECK_NAME":"shared"}, "overrideCommand":', 1)
-          main = main.replace('if message == "after"', 'if message == "shared"', 1)
-          test.write_text(pre + 'fn ratoml_check_shared_runner()' + main)
-          path = base / "src/reload.rs"
-          code = path.read_text()
-          before = 'let flycheck = self.config.flycheck(None);'
-          after = 'hir::db::set_expand_proc_attr_macros('
-          check = """
-                  if flycheck.invocation_strategy() == InvocationStrategy::Once
-                      && flycheck == old_config.flycheck(None)
-                      && !before_edit.is_empty()
-                      && self.workspaces.iter().any(|ws| {
-                          let root = self.workspace_source_root(ws);
-                          self.config.flycheck(root) != old_config.flycheck(root)
-                              && matches!(self.config.flycheck(root), FlycheckConfig::CustomCommand { extra_env, .. }
-                                  if extra_env.get("CHECK_NAME") == Some(&Some("after".to_owned())))
-                      })
-                  {
-                      assert_eq!(self.flycheck.len(), 1);
-                      assert!(Arc::ptr_eq(&before_edit, &self.flycheck));
-                      eprintln!("Verified shared runner identity after workspace B changed");
+          file = base / "src/handlers/notification.rs"
+          source = file.read_text()
+          anchor = 'tracing::debug!(?target, "flycheck target");'
+          assert source.count(anchor) == 1
+          file.write_text(source.replace(anchor, anchor + '''
+                                  eprintln!("SAVE_TARGET {:?} {:?} handles={:?}", saved_file, target, world.flycheck.iter().map(|fc| fc.id()).collect::<Vec<_>>());
+          '''))
+          file = base / "src/flycheck.rs"
+          source = file.read_text()
+          anchor = 'pub(crate) fn restart_workspace(&self, saved_file: Option<AbsPathBuf>) {'
+          assert source.count(anchor) == 1
+          file.write_text(source.replace(anchor, anchor + '''
+                  if let Some(path) = &saved_file {
+                      eprintln!("SAVE_RESTART {} {}", self.id(), path);
                   }
-          """
-          code = code.replace(before, 'let before_edit = self.flycheck.clone();\n        ' + before, 1)
-          code = code.replace(after, check + '\n        ' + after, 1)
-          path.write_text(code)
+          '''))
           PY
-          cargo test --locked -p rust-analyzer --test slow-tests ratoml_check_shared_runner -- --nocapture 2>&1 | tee "$RUNNER_TEMP/once.log"
-          grep -q 'Verified shared runner identity after workspace B changed' "$RUNNER_TEMP/once.log"
-          grep -q '1 passed; 0 failed' "$RUNNER_TEMP/once.log"
+          cat >> crates/rust-analyzer/tests/slow-tests/flycheck.rs <<'RUST'
+          
+          #[test]
+          fn json_workspace_without_flycheck() {
+              let server = Project::with_fixture(
+                  r#"
+          //- /a/rust-project.json
+          {
+              "crates": [{
+                  "root_module": "lib.rs",
+                  "edition": "2021",
+                  "deps": [],
+                  "build": { "label": "//a:lib", "build_file": "BUILD", "target_kind": "lib" }
+              }]
+          }
+          
+          //- /a/lib.rs
+          pub fn f() {}
+          
+          //- /a/unlinked.rs
+          pub fn g() {}
+          
+          //- /b/Cargo.toml
+          [package]
+          name = "b"
+          version = "0.0.0"
+          
+          //- /b/src/lib.rs
+          pub fn b() {}
+          
+          //- /b/rust-analyzer.toml
+          check.overrideCommand = ["rustc", "--error-format=json", "--crate-type=lib", "--emit=metadata", "{saved_file}"]
+          "#,
+              )
+              .root("a")
+              .root("b")
+              .with_config(serde_json::json!({ "checkOnSave": true, "numThreads": 1 }))
+              .server()
+              .wait_until_workspace_is_loaded();
+          
+              server.write_file_and_save("a/lib.rs", "pub fn f() {}".to_owned());
+              server.write_file_and_save("a/unlinked.rs", r#"compile_error!("unlinked fallback");"#.to_owned());
+              let diagnostics = server.wait_for_diagnostics();
+              assert!(diagnostics.diagnostics.iter().any(|d| message_contains(&d.message, "unlinked fallback")));
+          }
+          
+          RUST
+          sed -i 's/Duration::from_secs(120)/Duration::from_secs(20)/' crates/rust-analyzer/tests/slow-tests/support.rs
+          log="$RUNNER_TEMP/routing.log"
+          cargo test --locked -p rust-analyzer --test slow-tests json_workspace_without_flycheck -- --nocapture 2>&1 | tee "$log"
+          grep -q '1 passed; 0 failed' "$log"
+          grep -E 'SAVE_TARGET .*a/lib.rs.*BuildInfo.*handles=\[1\]' "$log"
+          grep -E 'SAVE_TARGET .*a/unlinked.rs.* None handles=\[1\]' "$log"
+          grep -E 'SAVE_RESTART 1 .*/a/unlinked.rs' "$log"
+          test "$(grep -cE 'SAVE_RESTART 1 .*/a/lib.rs' "$log")" -eq 1
