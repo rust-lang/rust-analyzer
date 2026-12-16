@@ -241,7 +241,10 @@ a = { path = "../a" }
 //- /b/rust-analyzer.toml
 checkOnSave = true
 check.ignore = []
-check.overrideCommand = ["rustc", "--error-format=json", "--crate-type=lib", "--emit=metadata", "--cfg", "from_b", "{saved_file}"]
+check.overrideCommand = [
+    "rustc", "--error-format=json", "--crate-type=lib", "--emit=metadata",
+    "--cfg", "from_b", "{saved_file}",
+]
 
 //- /b/src/lib.rs
 pub fn g() { a::f(); }
@@ -253,14 +256,17 @@ pub fn g() { a::f(); }
         "checkOnSave": check_on_save,
         "check": {
             "ignore": ["unused_variables"],
-            "overrideCommand": ["rustc", "--error-format=json", "--crate-type=lib", "--emit=metadata", "{saved_file}"]
+            "overrideCommand": [
+                "rustc", "--error-format=json", "--crate-type=lib", "--emit=metadata", "{saved_file}"
+            ]
         }
     }))
     .server()
     .wait_until_workspace_is_loaded();
 
     // Only B enables this code and reports the lint on a file in A.
-    server.write_file_and_save("a/src/lib.rs", "pub fn f() { #[cfg(from_b)] let x = 1; }".to_owned());
+    server
+        .write_file_and_save("a/src/lib.rs", "pub fn f() { #[cfg(from_b)] let x = 1; }".to_owned());
     let diagnostics = server.wait_for_diagnostics();
     assert!(
         diagnostics.diagnostics.iter().any(|d| message_contains(&d.message, "unused variable")),
@@ -300,7 +306,10 @@ pub fn f() {}
     .server()
     .wait_until_workspace_is_loaded();
 
-    server.write_file_and_save("sibling/src/lib.rs", r#"compile_error!("package check");"#.to_owned());
+    server.write_file_and_save(
+        "sibling/src/lib.rs",
+        r#"compile_error!("package check");"#.to_owned(),
+    );
     let diagnostics = server.wait_for_diagnostics();
     assert!(
         diagnostics.diagnostics.iter().any(|d| message_contains(&d.message, "package check")),

@@ -35,7 +35,7 @@ use vfs::{AbsPath, AbsPathBuf, ChangeKind};
 
 use crate::{
     config::{Config, FilesWatcher, LinkedProject},
-    flycheck::{FlycheckConfig, FlycheckHandle},
+    flycheck::{FlycheckConfig, FlycheckHandle, InvocationStrategy},
     global_state::{
         FetchBuildDataResponse, FetchWorkspaceRequest, FetchWorkspaceResponse, GlobalState,
     },
@@ -102,13 +102,17 @@ impl GlobalState {
             );
         }
 
-        let flycheck_changed = |root| self.config.flycheck(root) != old_config.flycheck(root);
+        let flycheck = self.config.flycheck(None);
         if self.config.linked_or_discovered_projects() != old_config.linked_or_discovered_projects()
         {
             let req = FetchWorkspaceRequest { path: None, force_crate_graph_reload: false };
             self.fetch_workspaces_queue.request_op("discovered projects changed".to_owned(), req)
-        } else if flycheck_changed(None)
-            || self.workspaces.iter().any(|ws| flycheck_changed(self.workspace_source_root(ws)))
+        } else if flycheck != old_config.flycheck(None)
+            || (flycheck.invocation_strategy() == InvocationStrategy::PerWorkspace
+                && self.workspaces.iter().any(|ws| {
+                    let root = self.workspace_source_root(ws);
+                    self.config.flycheck(root) != old_config.flycheck(root)
+                }))
         {
             self.reload_flycheck();
         }
@@ -902,7 +906,7 @@ impl GlobalState {
 
         // A session-wide `once` command has no individual workspace to resolve settings against.
         self.flycheck = match invocation_strategy {
-            crate::flycheck::InvocationStrategy::Once => {
+            InvocationStrategy::Once => {
                 vec![FlycheckHandle::spawn(
                     0,
                     None,
@@ -918,7 +922,7 @@ impl GlobalState {
                     None,
                 )]
             }
-            crate::flycheck::InvocationStrategy::PerWorkspace => {
+            InvocationStrategy::PerWorkspace => {
                 self.workspaces
                     .iter()
                     .enumerate()
@@ -999,7 +1003,7 @@ impl GlobalState {
             }
         }
         .into();
-        self.flycheck_formatted_commands = vec![];
+        self.flycheck_formatted_commands.clear();
     }
 }
 

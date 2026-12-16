@@ -212,7 +212,8 @@ pub(crate) fn handle_did_save_text_document(
             }
         }
 
-        if state.config.check_on_save(Some(sr)) {
+        // A dependent workspace can opt into checks even if this file's workspace opts out.
+        if state.flycheck.iter().any(|fc| state.config.check_on_save(fc.source_root)) {
             run_flycheck(state, vfs_path, true);
         }
     } else {
@@ -351,9 +352,12 @@ fn run_flycheck(state: &mut GlobalState, vfs_path: VfsPath, on_save: bool) -> bo
                 InvocationStrategy::PerWorkspace => {
                     Box::new(move || {
                         let saved_file = vfs_path.as_path().map(ToOwned::to_owned);
-                        let source_root = world.analysis.source_root_id(file_id)?;
-                        let may_flycheck_workspace =
-                            world.config.flycheck_workspace(Some(source_root));
+                        let enabled = |fc: &FlycheckHandle| {
+                            !on_save || world.config.check_on_save(fc.source_root)
+                        };
+                        let check_workspace = |fc: &FlycheckHandle| {
+                            enabled(fc) && world.config.flycheck_workspace(fc.source_root)
+                        };
                         let target = TargetSpec::for_file(&world, file_id)?.map(|it| {
                             let tgt_kind = it.target_kind();
                             let (tgt_name, root, package) = match it {
@@ -382,56 +386,31 @@ fn run_flycheck(state: &mut GlobalState, vfs_path: VfsPath, on_save: bool) -> bo
                             (tgt, root, package)
                         });
                         tracing::debug!(?target, "flycheck target");
-                        // we have a specific non-library target, attempt to only check that target, nothing
-                        // else will be affected
+                        // Check non-library targets, package-only workspaces and JSON projects
+                        // individually. Other workspaces may still depend on the saved file.
                         let mut package_workspace_idx = None;
-                        if let Some((target, root, package)) = target {
-                            // trigger a package check if we have a non-library target as that can't affect
-                            // anything else in the workspace OR if we're not allowed to check the workspace as
-                            // the user opted into package checks then OR if this is not cargo.
-                            let package_check_allowed = target.is_some()
-                                || !may_flycheck_workspace
-                                || matches!(package, PackageSpecifier::BuildInfo { .. });
-                            if package_check_allowed {
-                                package_workspace_idx =
-                                    world.workspaces.iter().position(|ws| match &ws.kind {
-                                        project_model::ProjectWorkspaceKind::Cargo {
-                                            cargo,
-                                            ..
-                                        }
-                                        | project_model::ProjectWorkspaceKind::DetachedFile {
-                                            cargo: Some((cargo, _, _)),
-                                            ..
-                                        } => *cargo.workspace_root() == root,
-                                        project_model::ProjectWorkspaceKind::Json(p) => {
-                                            *p.project_root() == root
-                                        }
-                                        project_model::ProjectWorkspaceKind::DetachedFile {
-                                            cargo: None,
-                                            ..
-                                        } => false,
-                                    });
-                                if let Some(idx) = package_workspace_idx {
-                                    // flycheck handles are indexed by their ID (which is the workspace index),
-                                    // but not all workspaces have flycheck enabled (e.g., JSON projects without
-                                    // a flycheck template). Find the flycheck handle by its ID.
-                                    if let Some(flycheck) =
-                                        world.flycheck.iter().find(|fc| fc.id() == idx)
-                                    {
-                                        let workspace_deps =
-                                            world.all_workspace_dependencies_for_package(&package);
-                                        flycheck.restart_for_package(
-                                            package,
-                                            target,
-                                            workspace_deps,
-                                            saved_file.clone(),
-                                        );
-                                    }
-                                }
+                        if let Some((target, root, package)) = target
+                            && let Some(flycheck) = world.flycheck_for_workspace(&root)
+                            && (target.is_some()
+                                || !world.config.flycheck_workspace(flycheck.source_root)
+                                || matches!(package, PackageSpecifier::BuildInfo { .. }))
+                        {
+                            package_workspace_idx = Some(flycheck.id());
+                            if enabled(flycheck) {
+                                let workspace_deps =
+                                    world.all_workspace_dependencies_for_package(&package);
+                                flycheck.restart_for_package(
+                                    package,
+                                    target,
+                                    workspace_deps,
+                                    saved_file.clone(),
+                                );
                             }
                         }
 
-                        if !may_flycheck_workspace {
+                        if !world.flycheck.iter().any(|fc| {
+                            Some(fc.id()) != package_workspace_idx && check_workspace(fc)
+                        }) {
                             return Ok(());
                         }
 
@@ -489,18 +468,12 @@ fn run_flycheck(state: &mut GlobalState, vfs_path: VfsPath, on_save: bool) -> bo
                                         ..
                                     } => false,
                                 };
-                                let is_pkg_ws = match package_workspace_idx {
-                                    Some(pkg_idx) => pkg_idx == idx,
-                                    None => false,
-                                };
-                                ws_contains_file && !is_pkg_ws
+                                ws_contains_file && Some(idx) != package_workspace_idx
                             });
 
                         let mut workspace_matched = false;
                         let restart = |flycheck: &FlycheckHandle| {
-                            if world.config.flycheck_workspace(flycheck.source_root)
-                                && (!on_save || world.config.check_on_save(flycheck.source_root))
-                            {
+                            if check_workspace(flycheck) {
                                 flycheck.restart_workspace(saved_file.clone());
                             }
                         };

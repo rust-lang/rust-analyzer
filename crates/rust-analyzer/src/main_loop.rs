@@ -1220,6 +1220,8 @@ impl GlobalState {
     }
 
     fn handle_flycheck_msg(&mut self, message: FlycheckMessage, cargo_finished: &mut bool) {
+        let source_root =
+            |id| self.flycheck.iter().find(|fc| fc.id() == id).and_then(|fc| fc.source_root);
         match message {
             FlycheckMessage::AddDiagnostic {
                 id,
@@ -1229,10 +1231,8 @@ impl GlobalState {
                 package_id,
             } => {
                 let snap = self.snapshot();
-                let source_root =
-                    self.flycheck.iter().find(|fc| fc.id() == id).and_then(|fc| fc.source_root);
                 let diagnostics = crate::diagnostics::flycheck_to_proto::map_rust_diagnostic_to_lsp(
-                    &self.config.diagnostics_map(source_root),
+                    &self.config.diagnostics_map(source_root(id)),
                     diagnostic,
                     &workspace_root,
                     &snap,
@@ -1284,14 +1284,10 @@ impl GlobalState {
                     }
                 };
 
-                self.flycheck_formatted_commands
-                    .resize_with(self.flycheck.len().max(id + 1), || {
-                        format_with_id(self.config.flycheck(None).to_string())
-                    });
-
                 let (state, message) = match progress {
                     flycheck::Progress::DidStart { user_facing_command } => {
-                        self.flycheck_formatted_commands[id] = format_with_id(user_facing_command);
+                        self.flycheck_formatted_commands
+                            .insert(id, format_with_id(user_facing_command));
                         (Progress::Begin, None)
                     }
                     flycheck::Progress::DidCheckCrate(target) => (Progress::Report, Some(target)),
@@ -1313,8 +1309,10 @@ impl GlobalState {
                     }
                 };
 
-                // Clone because we &mut self for report_progress
-                let title = self.flycheck_formatted_commands[id].clone();
+                // A reload can clear the cached command before the last progress message arrives.
+                let title = self.flycheck_formatted_commands.get(&id).cloned().unwrap_or_else(|| {
+                    format_with_id(self.config.flycheck(source_root(id)).to_string())
+                });
                 self.report_progress(
                     &title,
                     state,

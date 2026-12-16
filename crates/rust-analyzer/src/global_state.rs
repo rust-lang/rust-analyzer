@@ -29,7 +29,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use stdx::thread;
 use tracing::{Level, span, trace};
 use triomphe::Arc;
-use vfs::{AbsPathBuf, AnchoredPathBuf, ChangeKind, LineEndings, Vfs, VfsPath};
+use vfs::{AbsPath, AbsPathBuf, AnchoredPathBuf, ChangeKind, LineEndings, Vfs, VfsPath};
 
 use crate::{
     config::{Config, ConfigChange, ConfigErrors, RatomlFileKind},
@@ -117,7 +117,7 @@ pub(crate) struct GlobalState {
     pub(crate) flycheck_sender: Sender<FlycheckMessage>,
     pub(crate) flycheck_receiver: Receiver<FlycheckMessage>,
     pub(crate) last_flycheck_error: Option<String>,
-    pub(crate) flycheck_formatted_commands: Vec<String>,
+    pub(crate) flycheck_formatted_commands: FxHashMap<usize, String>,
 
     // Test explorer
     pub(crate) test_run_session: Option<Vec<CargoTestHandle>>,
@@ -294,7 +294,7 @@ impl GlobalState {
             flycheck_sender,
             flycheck_receiver,
             last_flycheck_error: None,
-            flycheck_formatted_commands: vec![],
+            flycheck_formatted_commands: FxHashMap::default(),
 
             test_run_session: None,
             test_run_sender,
@@ -918,6 +918,19 @@ impl GlobalStateSnapshot {
         }
 
         None
+    }
+
+    pub(crate) fn flycheck_for_workspace(&self, root: &AbsPath) -> Option<&FlycheckHandle> {
+        let id = self.workspaces.iter().position(|ws| match &ws.kind {
+            ProjectWorkspaceKind::Cargo { cargo, .. }
+            | ProjectWorkspaceKind::DetachedFile { cargo: Some((cargo, _, _)), .. } => {
+                cargo.workspace_root() == root
+            }
+            ProjectWorkspaceKind::Json(project) => project.project_root() == root,
+            ProjectWorkspaceKind::DetachedFile { cargo: None, .. } => false,
+        })?;
+        // IDs are workspace indices. Some JSON workspaces have no Flycheck handle.
+        self.flycheck.iter().find(|fc| fc.id() == id)
     }
 
     pub(crate) fn all_workspace_dependencies_for_package(
