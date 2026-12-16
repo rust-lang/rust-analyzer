@@ -12,6 +12,7 @@ macro_rules! impl_hir_database {
                     hir_ty, salsa,
                     std::sync::LazyLock,
                 },
+                Representability,
                 db::HirDatabase,
                 display::{DisplayTarget, HirDisplay},
                 layout::{Layout, LayoutError, TargetDataLayout},

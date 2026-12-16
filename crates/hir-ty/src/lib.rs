@@ -26,7 +26,6 @@ pub mod layout;
 mod lower;
 pub mod next_solver;
 mod opaques;
-pub mod representability;
 mod target_feature;
 pub mod utils;
 mod variance;
@@ -606,6 +605,12 @@ impl InferBodyId<'_> {
             }
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Representability {
+    Representable,
+    Infinite,
 }
 
 pub fn setup_tracing() -> Option<tracing::subscriber::DefaultGuard> {

@@ -22,8 +22,8 @@ use stdx::impl_from;
 use triomphe::Arc;
 
 use crate::{
-    FieldType, GenericDefaultsRef, GenericPredicates, ImplTraitId, InferBodyId, TyDefId,
-    TyLoweringDiagnostic, TyLoweringResult, ValueTyDefId,
+    FieldType, GenericDefaultsRef, GenericPredicates, ImplTraitId, InferBodyId, Representability,
+    TyDefId, TyLoweringDiagnostic, TyLoweringResult, ValueTyDefId,
     consteval::ConstEvalError,
     layout::{Layout, LayoutError},
     lower::{
@@ -352,6 +352,8 @@ pub trait HirDatabase: SourceDatabase + 'static {
         subst: GenericArgs<'db>,
         target_mod: ModuleId,
     ) -> bool;
+
+    fn representability(&self, id: AdtId) -> Representability;
 
     // endregion:hir-analysis
 }

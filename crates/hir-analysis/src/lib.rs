@@ -12,6 +12,8 @@ pub mod inhabitedness;
 #[doc(hidden)]
 pub mod layout;
 #[doc(hidden)]
+pub mod representability;
+#[doc(hidden)]
 pub mod specialization;
 
 #[macro_export]
@@ -87,6 +89,10 @@ macro_rules! impl_db_methods {
             $crate::inhabitedness::is_enum_variant_uninhabited_from(
                 self, env, variant, subst, target_mod,
             )
+        }
+
+        fn representability(&self, id: AdtId) -> Representability {
+            $crate::representability::representability(self, id)
         }
     };
 }
