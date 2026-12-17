@@ -22,17 +22,15 @@ use stdx::impl_from;
 use triomphe::Arc;
 
 use crate::{
-    FieldType, GenericDefaultsRef, GenericPredicates, ImplTraitId, InferBodyId, TyDefId,
-    TyLoweringDiagnostic, TyLoweringResult, ValueTyDefId,
-    consteval::ConstEvalError,
+    FieldType, GenericDefaultsRef, GenericPredicates, ImplTraitId, InferBodyId, Representability,
+    TyDefId, TyLoweringDiagnostic, TyLoweringResult, ValueTyDefId,
     layout::{Layout, LayoutError},
     lower::{
         ConstParamTypes, FieldTypes, GenericDefaults, SelfAndAssocBounds, TrackedStructToken,
         WithDefinedOpaques,
     },
-    mir::{MirBody, MirLowerError},
     next_solver::{
-        Allocation, Clause, EarlyBinder, GenericArgs, ParamEnv, PolyFnSig, StoredEarlyBinder,
+        Clause, Const, EarlyBinder, GenericArgs, ParamEnv, PolyFnSig, StoredEarlyBinder,
         StoredGenericArgs, StoredPolyFnSig, StoredTraitRef, StoredTy, TraitRef, Ty, TypingEnv,
         VariancesOf,
     },
@@ -47,82 +45,38 @@ pub trait HirDatabase: SourceDatabase + 'static {
     /// in the general case, as `Self` could be unsized.
     fn as_dyn(&self) -> &dyn HirDatabase;
 
-    // region:mir
+    // region:hir-mir
 
-    // FIXME: Collapse `mir_body_for_closure` into `mir_body`
-    // and `monomorphized_mir_body_for_closure` into `monomorphized_mir_body`
-    fn mir_body<'db>(
-        &'db self,
-        def: InferBodyId<'db>,
-    ) -> Result<&'db MirBody<'db>, MirLowerError<'db>> {
-        let db = self.as_dyn();
-        crate::mir::mir_body_query(db, def).map_err(|err| err.clone())
-    }
-
-    fn mir_body_for_closure<'db>(
-        &'db self,
-        def: InternedClosureId<'db>,
-    ) -> Result<&'db MirBody<'db>, MirLowerError<'db>> {
-        let db = self.as_dyn();
-        crate::mir::mir_body_for_closure_query(db, def).map_err(|err| err.clone())
-    }
-
-    fn monomorphized_mir_body<'db>(
-        &'db self,
-        def: InferBodyId<'db>,
-        subst: StoredGenericArgs,
-        env: StoredParamEnvAndCrate,
-    ) -> Result<&'db MirBody<'db>, MirLowerError<'db>> {
-        let db = self.as_dyn();
-        crate::mir::monomorphized_mir_body_query(db, def, subst, env).map_err(|err| err.clone())
-    }
-
-    fn monomorphized_mir_body_for_closure<'db>(
-        &'db self,
-        def: InternedClosureId<'db>,
-        subst: StoredGenericArgs,
-        env: StoredParamEnvAndCrate,
-    ) -> Result<&'db MirBody<'db>, MirLowerError<'db>> {
-        let db = self.as_dyn();
-        crate::mir::monomorphized_mir_body_for_closure_query(db, def, subst, env)
-            .map_err(|err| err.clone())
-    }
+    // The consteval methods do not return `Allocation` but a `Const`, because we only use them for type-system consts.
+    // Non-type-system consts (which we don't properly support anyway) are only needed inside hir-mir (or in consumers, e.g. `hir`).
+    // For the same reason they also don't return a detailed `ConstEvalError` but an error const on failure.
 
     fn const_eval<'db>(
         &'db self,
         def: ConstId,
         subst: GenericArgs<'db>,
-        trait_env: Option<ParamEnvAndCrate<'db>>,
-    ) -> Result<Allocation<'db>, ConstEvalError<'db>> {
-        let db = self.as_dyn();
-        crate::consteval::const_eval(db, def, subst, trait_env)
-    }
+        param_env: ParamEnvAndCrate<'db>,
+    ) -> Const<'db>;
 
     fn anon_const_eval<'db>(
         &'db self,
         def: AnonConstId<'db>,
         subst: GenericArgs<'db>,
-        trait_env: Option<ParamEnvAndCrate<'db>>,
-    ) -> Result<Allocation<'db>, ConstEvalError<'db>> {
-        let db = self.as_dyn();
-        crate::consteval::anon_const_eval(db, def, subst, trait_env)
-    }
+        param_env: ParamEnvAndCrate<'db>,
+    ) -> Const<'db>;
 
     fn const_eval_static<'db>(
         &'db self,
         def: StaticId,
-    ) -> Result<Allocation<'db>, ConstEvalError<'db>> {
-        let db = self.as_dyn();
-        crate::consteval::const_eval_static(db, def)
-    }
+        param_env: ParamEnvAndCrate<'db>,
+    ) -> Const<'db>;
 
-    fn const_eval_discriminant<'db>(
-        &'db self,
-        def: EnumVariantId,
-    ) -> Result<i128, ConstEvalError<'db>> {
-        let db = self.as_dyn();
-        crate::consteval::const_eval_discriminant_variant(db, def)
-    }
+    fn const_eval_discriminant(&self, def: EnumVariantId) -> Result<i128, ()>;
+
+    fn try_const_usize<'db>(&'db self, c: Const<'db>) -> Option<u128>;
+    fn try_const_isize<'db>(&'db self, c: Const<'db>) -> Option<i128>;
+
+    // endregion:hir-mir
 
     fn lookup_impl_method<'db>(
         &'db self,
@@ -134,8 +88,6 @@ pub trait HirDatabase: SourceDatabase + 'static {
         let db = self.as_dyn();
         crate::method_resolution::lookup_impl_method_query(db, env, func, fn_subst)
     }
-
-    // endregion:mir
 
     fn layout_of_adt(
         &self,
@@ -318,11 +270,6 @@ pub trait HirDatabase: SourceDatabase + 'static {
         crate::lower::type_alias_self_bounds(db, type_alias)
     }
 
-    fn variances_of<'db>(&'db self, def: GenericDefId) -> VariancesOf<'db> {
-        let db = self.as_dyn();
-        crate::variance::variances_of(db, def)
-    }
-
     // HACK: We need this for MIR intrinsic `type_name()`, and it can't access the display infra because it is inside `hir-ide`.
     fn type_name<'db>(&'db self, ty: Ty<'db>, module: ModuleId) -> String;
 
@@ -337,6 +284,25 @@ pub trait HirDatabase: SourceDatabase + 'static {
     fn generics_require_sized_self(&self, def_id: GenericDefId) -> bool;
 
     fn trait_is_dyn_compatible(&self, trait_: TraitId) -> bool;
+
+    fn is_ty_uninhabited_from<'db>(
+        &'db self,
+        env: TypingEnv<'db>,
+        ty: Ty<'db>,
+        target_mod: ModuleId,
+    ) -> bool;
+
+    fn is_enum_variant_uninhabited_from<'db>(
+        &'db self,
+        env: TypingEnv<'db>,
+        variant: EnumVariantId,
+        subst: GenericArgs<'db>,
+        target_mod: ModuleId,
+    ) -> bool;
+
+    fn representability(&self, id: AdtId) -> Representability;
+
+    fn variances_of(&self, def: GenericDefId) -> VariancesOf<'_>;
 
     // endregion:hir-analysis
 }

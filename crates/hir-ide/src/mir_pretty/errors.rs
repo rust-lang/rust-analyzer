@@ -10,12 +10,11 @@ use hir_def::{
     signatures::{FunctionSignature, TraitSignature},
 };
 use hir_expand::{InFile, name::Name};
-use hir_ty::{
-    InferBodyId,
+use hir_mir::{
     consteval::ConstEvalError,
-    db::HirDatabase,
     mir::{MirEvalError, MirLowerError, MirSpan},
 };
+use hir_ty::{InferBodyId, db::HirDatabase};
 use macros::extension;
 use span::{FileId, TextRange};
 use syntax::SyntaxNodePtr;

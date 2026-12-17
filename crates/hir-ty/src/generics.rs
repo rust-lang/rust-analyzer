@@ -191,7 +191,7 @@ impl<'db> Generics<'db> {
         self.iter_owners().all(|owner| owner.has_no_params())
     }
 
-    pub(crate) fn def(&self) -> GenericDefId {
+    pub fn def(&self) -> GenericDefId {
         self.owner().def
     }
 
@@ -235,15 +235,12 @@ impl<'db> Generics<'db> {
         self.iter_owners().flat_map(move |owner| owner.iter(consider_late_bound))
     }
 
-    pub(crate) fn iter_id(
-        &self,
-        consider_late_bound: bool,
-    ) -> impl Iterator<Item = GenericParamId> {
+    pub fn iter_id(&self, consider_late_bound: bool) -> impl Iterator<Item = GenericParamId> {
         self.iter_owners().flat_map(move |owner| owner.iter_id(consider_late_bound))
     }
 
     /// Returns total number of generic parameters in scope, including those from parent.
-    pub(crate) fn len(&self, consider_late_bound: bool) -> usize {
+    pub fn len(&self, consider_late_bound: bool) -> usize {
         match &*self.chain {
             [parent, owner] => parent.len(consider_late_bound) + owner.len(consider_late_bound),
             [owner] => owner.len(consider_late_bound),
@@ -308,7 +305,7 @@ impl<'db> Generics<'db> {
         }
     }
 
-    pub(crate) fn type_or_const_param_idx(&self, param: TypeOrConstParamId) -> u32 {
+    pub fn type_or_const_param_idx(&self, param: TypeOrConstParamId) -> u32 {
         let owner = self.find_owner(param.parent);
         let has_trait_self = matches!(owner.def, GenericDefId::TraitId(_));
         if has_trait_self && param.local_id == GenericParams::SELF_PARAM_ID_IN_SELF {

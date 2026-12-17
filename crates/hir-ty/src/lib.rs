@@ -22,22 +22,18 @@ extern crate self as hir_ty;
 pub mod builtin_derive;
 pub mod generics;
 mod infer;
-pub mod inhabitedness;
 pub mod layout;
-mod lower;
+pub mod lower;
 pub mod next_solver;
 mod opaques;
-pub mod representability;
 mod target_feature;
 pub mod utils;
-mod variance;
 
 pub mod autoderef;
 pub mod consteval;
 pub mod db;
 pub mod lang_items;
 pub mod method_resolution;
-pub mod mir;
 pub mod primitive;
 pub mod solver_errors;
 pub mod traits;
@@ -55,11 +51,8 @@ use hir_def::{
     type_ref::{Rawness, TypeRefId},
 };
 use hir_expand::name::Name;
-use indexmap::{IndexMap, map::Entry};
-use macros::GenericTypeVisitable;
-use mir::{MirEvalError, VTableMap};
 use rustc_abi::ExternAbi;
-use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashSet};
 use rustc_type_ir::{
     BoundVarIndexKind, TypeSuperVisitable, TypeVisitableExt,
     inherent::{IntoKind, Ty as _},
@@ -87,7 +80,8 @@ pub use autoderef::autoderef;
 pub use infer::{
     Adjust, Adjustment, AutoBorrow, BindingMode, ByRef, ExplicitDropMethodUseKind,
     InferenceDiagnostic, InferenceResult, OverloadedDeref, PointerCast, ReturnKind,
-    cast::CastError, could_coerce, could_unify, could_unify_deeply, infer_query_with_inspect,
+    cast::{self, CastError},
+    could_coerce, could_unify, could_unify_deeply, infer_query_with_inspect,
 };
 pub use lower::{
     FieldType, GenericDefaults, GenericDefaultsRef, GenericPredicates, LifetimeElisionKind,
@@ -114,89 +108,6 @@ pub mod closure_analysis {
 
 type ThinFxHashMap<K, V> = stdx::thin_map::ThinHashMap<K, V, FxBuildHasher>;
 type ThinFxHashSet<T> = stdx::thin_map::ThinHashSet<T, FxBuildHasher>;
-
-/// A constant can have reference to other things. Memory map job is holding
-/// the necessary bits of memory of the const eval session to keep the constant
-/// meaningful.
-#[derive(Debug, Default, Clone, PartialEq, Eq, GenericTypeVisitable)]
-pub enum MemoryMap<'db> {
-    #[default]
-    Empty,
-    Simple(Box<[u8]>),
-    Complex(Box<ComplexMemoryMap<'db>>),
-}
-
-#[derive(Debug, Default, Clone, PartialEq, Eq, GenericTypeVisitable)]
-pub struct ComplexMemoryMap<'db> {
-    memory: IndexMap<usize, Box<[u8]>, FxBuildHasher>,
-    vtable: VTableMap<'db>,
-}
-
-impl ComplexMemoryMap<'_> {
-    fn insert(&mut self, addr: usize, val: Box<[u8]>) {
-        match self.memory.entry(addr) {
-            Entry::Occupied(mut e) => {
-                if e.get().len() < val.len() {
-                    e.insert(val);
-                }
-            }
-            Entry::Vacant(e) => {
-                e.insert(val);
-            }
-        }
-    }
-}
-
-impl<'db> MemoryMap<'db> {
-    pub fn vtable_ty(&self, id: usize) -> Result<Ty<'db>, MirEvalError<'db>> {
-        match self {
-            MemoryMap::Empty | MemoryMap::Simple(_) => Err(MirEvalError::InvalidVTableId(id)),
-            MemoryMap::Complex(cm) => cm.vtable.ty(id),
-        }
-    }
-
-    fn simple(v: Box<[u8]>) -> Self {
-        MemoryMap::Simple(v)
-    }
-
-    /// This functions convert each address by a function `f` which gets the byte intervals and assign an address
-    /// to them. It is useful when you want to load a constant with a memory map in a new memory. You can pass an
-    /// allocator function as `f` and it will return a mapping of old addresses to new addresses.
-    fn transform_addresses(
-        &self,
-        mut f: impl FnMut(&[u8], usize) -> Result<usize, MirEvalError<'db>>,
-    ) -> Result<FxHashMap<usize, usize>, MirEvalError<'db>> {
-        let mut transform = |(addr, val): (&usize, &[u8])| {
-            let addr = *addr;
-            let align = if addr == 0 { 64 } else { (addr - (addr & (addr - 1))).min(64) };
-            f(val, align).map(|it| (addr, it))
-        };
-        match self {
-            MemoryMap::Empty => Ok(Default::default()),
-            MemoryMap::Simple(m) => transform((&0, m)).map(|(addr, val)| {
-                let mut map = FxHashMap::with_capacity_and_hasher(1, rustc_hash::FxBuildHasher);
-                map.insert(addr, val);
-                map
-            }),
-            MemoryMap::Complex(cm) => {
-                cm.memory.iter().map(|(addr, val)| transform((addr, val))).collect()
-            }
-        }
-    }
-
-    pub fn get(&self, addr: usize, size: usize) -> Option<&[u8]> {
-        if size == 0 {
-            Some(&[])
-        } else {
-            match self {
-                MemoryMap::Empty => Some(&[]),
-                MemoryMap::Simple(m) if addr == 0 => m.get(0..size),
-                MemoryMap::Simple(_) => None,
-                MemoryMap::Complex(cm) => cm.memory.get(&addr)?.get(0..size),
-            }
-        }
-    }
-}
 
 /// Returns the index of a parameter in the generic type parameter list by its id.
 pub fn type_or_const_param_idx(db: &dyn HirDatabase, id: TypeOrConstParamId) -> u32 {
@@ -607,6 +518,12 @@ impl InferBodyId<'_> {
             }
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Representability {
+    Representable,
+    Infinite,
 }
 
 pub fn setup_tracing() -> Option<tracing::subscriber::DefaultGuard> {

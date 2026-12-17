@@ -5,7 +5,6 @@
 // incorrect lifetime here.
 
 pub mod abi;
-mod allocation;
 mod binder;
 mod consts;
 mod def_id;
@@ -28,7 +27,6 @@ mod structural_normalize;
 mod ty;
 pub mod util;
 
-pub use allocation::*;
 pub use binder::*;
 pub use consts::*;
 pub use def_id::*;
@@ -159,7 +157,6 @@ pub struct DefaultEmpty<'db> {
     pub clauses: Clauses<'db>,
     pub region_assumptions: RegionAssumptions<'db>,
     pub consts: Consts<'db>,
-    pub projection: crate::mir::Projection<'db>,
 }
 
 pub struct DefaultAny<'db> {
@@ -310,12 +307,6 @@ pub fn default_types<'db>() -> &'db DefaultAny<'db> {
             let ty = ManuallyDrop::new(ty.store());
             ty.as_ref()
         };
-        let create_projection = |slice| {
-            let it = crate::mir::Projection::new_from_slice_no_empty_check(slice);
-            // We need to increase the refcount (forever), so that the types won't be freed.
-            let it = ManuallyDrop::new(it.store());
-            it.as_ref()
-        };
 
         let str = create_ty(TyKind::Str);
         let statik = create_region(RegionKind::ReStatic);
@@ -413,7 +404,6 @@ pub fn default_types<'db>() -> &'db DefaultAny<'db> {
                 clauses: create_clauses(&[]),
                 region_assumptions: create_region_assumptions(&[]),
                 consts: empty_consts,
-                projection: create_projection(&[]),
             },
             one_invariant: create_variances_of(&[rustc_type_ir::Variance::Invariant]),
             one_covariant: create_variances_of(&[rustc_type_ir::Variance::Covariant]),

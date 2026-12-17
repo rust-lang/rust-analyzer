@@ -21,7 +21,7 @@ use rustc_ast_ir::Mutability;
 use rustc_type_ir::{Variance, inherent::IntoKind};
 use stdx::never;
 
-use crate::{
+use hir_ty::{
     db::HirDatabase,
     generics::{Generics, generics},
     next_solver::{
@@ -30,7 +30,7 @@ use crate::{
     },
 };
 
-pub(crate) fn variances_of(db: &dyn HirDatabase, def: GenericDefId) -> VariancesOf<'_> {
+pub fn variances_of(db: &dyn HirDatabase, def: GenericDefId) -> VariancesOf<'_> {
     variances_of_query(db, def).as_ref()
 }
 
@@ -46,7 +46,7 @@ fn variances_of_query(db: &dyn HirDatabase, def: GenericDefId) -> StoredVariance
         GenericDefId::AdtId(adt) => {
             if let AdtId::StructId(id) = adt {
                 let flags = &StructSignature::of(db, id).flags;
-                let types = || crate::next_solver::default_types();
+                let types = || hir_ty::next_solver::default_types();
                 if flags.contains(StructFlags::IS_UNSAFE_CELL) {
                     return types().one_invariant.store();
                 } else if flags.intersects(

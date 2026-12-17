@@ -3,16 +3,11 @@
 use hir_def::{AdtId, VariantId, hir::generics::GenericParams};
 use rustc_type_ir::inherent::IntoKind;
 
-use crate::{
+use hir_ty::{
+    Representability,
     db::HirDatabase,
     next_solver::{GenericArgKind, GenericArgs, Ty, TyKind},
 };
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Representability {
-    Representable,
-    Infinite,
-}
 
 macro_rules! rtry {
     ($e:expr) => {

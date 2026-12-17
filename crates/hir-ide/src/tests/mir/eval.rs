@@ -1,5 +1,6 @@
 use hir_def::{HasModule, signatures::FunctionSignature};
 use hir_expand::EditionedFileId;
+use hir_mir::mir::monomorphized_mir_body;
 use span::Edition;
 use syntax::{TextRange, TextSize};
 use test_fixture::WithFixture;
@@ -31,17 +32,17 @@ fn eval_main(db: &TestDB, file_id: EditionedFileId) -> Result<(String, String), 
                 _ => None,
             })
             .expect("no main function found");
-        let body = db
-            .monomorphized_mir_body(
-                func_id.into(),
-                GenericArgs::empty().store(),
-                crate::ParamEnvAndCrate {
-                    param_env: db.trait_environment(func_id.into()),
-                    krate: func_id.krate(db),
-                }
-                .store(),
-            )
-            .map_err(|e| MirEvalError::MirLowerError(func_id, e))?;
+        let body = monomorphized_mir_body(
+            db,
+            func_id.into(),
+            GenericArgs::empty().store(),
+            crate::ParamEnvAndCrate {
+                param_env: db.trait_environment(func_id.into()),
+                krate: func_id.krate(db),
+            }
+            .store(),
+        )
+        .map_err(|e| MirEvalError::MirLowerError(func_id, e.clone()))?;
 
         let (result, output) = interpret_mir(db, body, false, None)?;
         result?;

@@ -7,30 +7,30 @@
 //!
 //! So the monomorphization should be called even if the substitution is empty.
 
-use rustc_type_ir::inherent::IntoKind;
-use rustc_type_ir::{
-    FallibleTypeFolder, TypeFlags, TypeFoldable, TypeSuperFoldable, TypeVisitableExt,
-};
-
-use crate::{
+use hir_ty::{
     InferBodyId, ParamEnvAndCrate,
-    next_solver::{
-        Allocation, AllocationData, Const, ConstKind, Region, RegionKind, StoredConst,
-        StoredGenericArgs, StoredTy,
-    },
-    traits::StoredParamEnvAndCrate,
-};
-use crate::{
     db::{HirDatabase, InternedClosureId},
     next_solver::{
-        DbInterner, GenericArgs, Ty, TyKind, TypingMode,
+        Const, ConstKind, DbInterner, GenericArgs, Region, RegionKind, StoredConst,
+        StoredGenericArgs, StoredTy, Ty, TyKind, TypingMode,
         infer::{DbInternerInferExt, InferCtxt, traits::ObligationCause},
         obligation_ctxt::ObligationCtxt,
         references_non_lt_error,
     },
+    traits::StoredParamEnvAndCrate,
+};
+use rustc_type_ir::{
+    FallibleTypeFolder, TypeFlags, TypeFoldable, TypeSuperFoldable, TypeVisitableExt,
+    inherent::IntoKind,
 };
 
-use super::{MirBody, MirLowerError, Operand, OperandKind, Rvalue, StatementKind, TerminatorKind};
+use crate::{
+    allocation::{Allocation, AllocationData},
+    mir::{
+        MirBody, MirLowerError, Operand, OperandKind, Rvalue, StatementKind, TerminatorKind,
+        mir_body, mir_body_for_closure,
+    },
+};
 
 struct Filler<'db> {
     infcx: InferCtxt<'db>,
@@ -236,14 +236,14 @@ impl<'db> Filler<'db> {
 }
 
 #[salsa::tracked(returns(as_ref), cycle_result = monomorphized_mir_body_cycle_result)]
-pub fn monomorphized_mir_body_query<'db>(
+pub fn monomorphized_mir_body<'db>(
     db: &'db dyn HirDatabase,
     owner: InferBodyId<'db>,
     subst: StoredGenericArgs,
     trait_env: StoredParamEnvAndCrate,
 ) -> Result<MirBody<'db>, MirLowerError<'db>> {
     let mut filler = Filler::new(db, trait_env.as_ref(db), subst.as_ref());
-    let body = db.mir_body(owner)?;
+    let body = mir_body(db, owner)?;
     let mut body = (*body).clone();
     filler.fill_body(&mut body)?;
     Ok(body)
@@ -260,14 +260,14 @@ fn monomorphized_mir_body_cycle_result<'db>(
 }
 
 #[salsa::tracked(returns(as_ref), cycle_result = monomorphized_mir_body_for_closure_cycle_result)]
-pub fn monomorphized_mir_body_for_closure_query<'db>(
+pub fn monomorphized_mir_body_for_closure<'db>(
     db: &'db dyn HirDatabase,
     closure: InternedClosureId<'db>,
     subst: StoredGenericArgs,
     trait_env: StoredParamEnvAndCrate,
 ) -> Result<MirBody<'db>, MirLowerError<'db>> {
     let mut filler = Filler::new(db, trait_env.as_ref(db), subst.as_ref());
-    let body = db.mir_body_for_closure(closure)?;
+    let body = mir_body_for_closure(db, closure)?;
     let mut body = (*body).clone();
     filler.fill_body(&mut body)?;
     Ok(body)

@@ -8,14 +8,20 @@ macro_rules! impl_hir_database {
                 __private::{
                     base_db::{Crate, target::TargetLoadError},
                     hir_analysis,
-                    hir_def::{AdtId, GenericDefId, ImplId, ModuleId, TraitId},
-                    hir_ty, salsa,
+                    hir_def::{
+                        AdtId, ConstId, EnumVariantId, GenericDefId, ImplId, ModuleId, StaticId,
+                        TraitId,
+                    },
+                    hir_mir, hir_ty, salsa,
                     std::sync::LazyLock,
                 },
-                db::HirDatabase,
+                ParamEnvAndCrate, Representability,
+                db::{AnonConstId, HirDatabase},
                 display::{DisplayTarget, HirDisplay},
                 layout::{Layout, LayoutError, TargetDataLayout},
-                next_solver::{StoredGenericArgs, StoredTy, Ty, TypingEnv},
+                next_solver::{
+                    Const, GenericArgs, StoredGenericArgs, StoredTy, Ty, TypingEnv, VariancesOf,
+                },
                 traits::StoredParamEnvAndCrate,
             };
 
@@ -26,6 +32,8 @@ macro_rules! impl_hir_database {
                 }
 
                 hir_analysis::impl_db_methods!();
+
+                hir_mir::impl_db_methods!();
 
                 fn type_name<'db>(&'db self, ty: Ty<'db>, module: ModuleId) -> String {
                     match ty.display_source_code(self, module, true) {

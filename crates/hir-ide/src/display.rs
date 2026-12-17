@@ -32,6 +32,11 @@ use hir_def::{
     visibility::Visibility,
 };
 use hir_expand::{mod_path::PathKind, name::Name};
+use hir_mir::{allocation::Allocation, utils::detect_variant_from_bytes};
+use hir_ty::next_solver::{
+    FreeConstAliasId, GeneralConstIdWrapper, InherentAssocConstId, TraitAssocConstId,
+    UnevaluatedConstKind,
+};
 use intern::{Internable, Interned, sym};
 use itertools::Itertools;
 use la_arena::ArenaMap;
@@ -57,16 +62,14 @@ use crate::{
     layout::{RustcFieldIdx, VariantLayout},
     mir::{IsSigned, pad16},
     next_solver::{
-        AliasTy, Allocation, Clause, ClauseKind, Const, ConstKind, DbInterner,
-        ExistentialPredicate, FnSig, FreeConstAliasId, GeneralConstIdWrapper, GenericArg,
-        GenericArgKind, GenericArgs, InherentAssocConstId, ParamEnv, PolyFnSig, Region, Term,
-        TermId, TermKind, TraitAssocConstId, TraitPredicate, TraitRef, Ty, TyKind, TypingMode,
-        UnevaluatedConstKind, Unnormalized, ValTree,
+        AliasTy, Clause, ClauseKind, Const, ConstKind, DbInterner, ExistentialPredicate, FnSig,
+        GenericArg, GenericArgKind, GenericArgs, ParamEnv, PolyFnSig, Region, Term, TermId,
+        TermKind, TraitPredicate, TraitRef, Ty, TyKind, TypingMode, Unnormalized, ValTree,
         abi::Safety,
         infer::{DbInternerInferExt, traits::ObligationCause},
     },
     primitive,
-    utils::{detect_variant_from_bytes, fn_traits},
+    utils::fn_traits,
 };
 
 fn async_gen_item_ty_from_yield_ty<'db>(

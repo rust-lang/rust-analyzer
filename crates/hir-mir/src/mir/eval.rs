@@ -5,8 +5,8 @@ use std::{borrow::Cow, cell::RefCell, iter, mem, ops::Range};
 use base_db::{Crate, target::TargetLoadError};
 use either::Either;
 use hir_def::{
-    AdtId, DefWithBodyId, EnumVariantId, FunctionId, HasModule, ItemContainerId, Lookup, StaticId,
-    VariantId,
+    AdtId, CallableDefId, DefWithBodyId, EnumVariantId, FunctionId, HasModule, ItemContainerId,
+    Lookup, StaticId, VariantId,
     expr_store::{Body, ExpressionStore, HygieneId},
     item_tree::FieldsShape,
     lang_item::LangItems,
@@ -15,6 +15,20 @@ use hir_def::{
     signatures::{EnumSignature, StaticFlags, StaticSignature, StructFlags, StructSignature},
 };
 use hir_expand::{InFile, mod_path::path};
+use hir_ty::{
+    InferBodyId, InferenceResult, ParamEnvAndCrate, PointerCast,
+    db::{GeneralConstId, HirDatabase, InternedClosureId},
+    layout::{Layout, LayoutError, RustcEnumVariantIdx, RustcFieldIdx},
+    method_resolution::{is_dyn_method, lookup_impl_const},
+    next_solver::{
+        AliasTy, Const, ConstKind, DbInterner, ErrorGuaranteed, FreeConstAliasId,
+        GeneralConstIdWrapper, GenericArgs, InherentAssocConstId, Region, StoredTy,
+        TraitAssocConstId, Ty, TyKind, TypingMode, UnevaluatedConst, UnevaluatedConstKind, ValTree,
+        infer::{DbInternerInferExt, InferCtxt, traits::ObligationCause},
+        obligation_ctxt::ObligationCtxt,
+    },
+    traits::FnTrait,
+};
 use la_arena::ArenaMap;
 use macros::GenericTypeVisitable;
 use rustc_abi::{Size, TargetDataLayout};
@@ -35,28 +49,19 @@ use syntax::{SyntaxNodePtr, TextRange};
 use triomphe::Arc;
 
 use crate::{
-    CallableDefId, ComplexMemoryMap, InferBodyId, InferenceResult, MemoryMap, ParamEnvAndCrate,
-    consteval::{self, ConstEvalError, try_const_usize},
-    db::{GeneralConstId, HirDatabase, InternedClosureId},
-    infer::PointerCast,
-    layout::{Layout, LayoutError, RustcEnumVariantIdx, RustcFieldIdx},
-    method_resolution::{is_dyn_method, lookup_impl_const},
-    next_solver::{
-        AliasTy, Allocation, AllocationData, Const, ConstKind, DbInterner, ErrorGuaranteed,
-        FreeConstAliasId, GeneralConstIdWrapper, GenericArgs, InherentAssocConstId, Region,
-        StoredTy, TraitAssocConstId, Ty, TyKind, TypingMode, UnevaluatedConst,
-        UnevaluatedConstKind, ValTree,
-        infer::{DbInternerInferExt, InferCtxt, traits::ObligationCause},
-        obligation_ctxt::ObligationCtxt,
+    ComplexMemoryMap, MemoryMap,
+    allocation::{Allocation, AllocationData},
+    consteval::{
+        ConstEvalError, anon_const_eval, const_eval, const_eval_discriminant, const_eval_static,
+        try_const_usize,
     },
-    traits::FnTrait,
+    mir::{
+        AggregateKind, BasicBlockId, BinOp, CastKind, LocalId, MirBody, MirLowerError, MirSpan,
+        Operand, OperandKind, Place, PlaceElem, PlaceTy, ProjectionElem, Rvalue, StatementKind,
+        StoredPlace, TerminatorKind, UnOp, mir_body, monomorphized_mir_body,
+        monomorphized_mir_body_for_closure, return_slot,
+    },
     utils::detect_variant_from_bytes,
-};
-
-use super::{
-    AggregateKind, BasicBlockId, BinOp, CastKind, LocalId, MirBody, MirLowerError, MirSpan,
-    Operand, OperandKind, Place, PlaceElem, PlaceTy, ProjectionElem, Rvalue, StatementKind,
-    StoredPlace, TerminatorKind, UnOp, return_slot,
 };
 
 mod shim;
@@ -1984,23 +1989,25 @@ impl<'a, 'db> Evaluator<'a, 'db> {
                         let (id, subst) =
                             lookup_impl_const(&self.infcx, self.param_env.param_env, id, subst);
 
-                        self.db.const_eval(id, subst, Some(self.param_env)).map_err(|e| {
+                        const_eval(self.db, id, subst, Some(self.param_env)).map_err(|e| {
                             let name = GeneralConstId::ConstId(id).name(self.db);
-                            MirEvalError::ConstEvalError(name, Box::new(e))
+                            MirEvalError::ConstEvalError(name, Box::new(e.clone()))
                         })?
                     }
                     UnevaluatedConstKind::Anon {
                         def_id: GeneralConstIdWrapper(GeneralConstId::StaticId(id)),
-                    } => self.db.const_eval_static(id).map_err(|e| {
+                    } => const_eval_static(self.db, id).map_err(|e| {
                         let name = GeneralConstId::StaticId(id).name(self.db);
-                        MirEvalError::ConstEvalError(name, Box::new(e))
+                        MirEvalError::ConstEvalError(name, Box::new(e.clone()))
                     })?,
                     UnevaluatedConstKind::Anon {
                         def_id: GeneralConstIdWrapper(GeneralConstId::AnonConstId(id)),
-                    } => self.db.anon_const_eval(id, subst, Some(self.param_env)).map_err(|e| {
-                        let name = GeneralConstId::AnonConstId(id).name(self.db);
-                        MirEvalError::ConstEvalError(name, Box::new(e))
-                    })?,
+                    } => {
+                        anon_const_eval(self.db, id, subst, Some(self.param_env)).map_err(|e| {
+                            let name = GeneralConstId::AnonConstId(id).name(self.db);
+                            MirEvalError::ConstEvalError(name, Box::new(e.clone()))
+                        })?
+                    }
                 };
                 self.allocate_allocation_in_heap(locals, allocation)
             }
@@ -2521,7 +2528,7 @@ impl<'a, 'db> Evaluator<'a, 'db> {
                 }
             }
             TyKind::Array(inner, len) => {
-                let len = match consteval::try_const_usize(self.db, len) {
+                let len = match try_const_usize(self.db, len) {
                     Some(it) => it as usize,
                     None => not_supported!("non evaluatable array len in patching addresses"),
                 };
@@ -2603,14 +2610,13 @@ impl<'a, 'db> Evaluator<'a, 'db> {
         locals: &Locals<'a, 'db>,
         span: MirSpan,
     ) -> Result<'db, Option<StackFrame<'a, 'db>>> {
-        let mir_body = self
-            .db
-            .monomorphized_mir_body_for_closure(
-                closure,
-                generic_args.store(),
-                self.param_env.store(),
-            )
-            .map_err(|it| MirEvalError::MirLowerErrorForClosure(closure, it))?;
+        let mir_body = monomorphized_mir_body_for_closure(
+            self.db,
+            closure,
+            generic_args.store(),
+            self.param_env.store(),
+        )
+        .map_err(|it| MirEvalError::MirLowerErrorForClosure(closure, it.clone()))?;
         let closure_data =
             if mir_body.locals[mir_body.param_locals[0]].ty.as_ref().as_reference().is_some() {
                 closure_data.addr.to_bytes().to_vec()
@@ -2718,15 +2724,18 @@ impl<'a, 'db> Evaluator<'a, 'db> {
                 not_supported!("evaluating builtin derive impls is not supported")
             };
 
-            let mir_body = self
-                .db
-                .monomorphized_mir_body(imp.into(), generic_args.store(), self.param_env.store())
-                .map_err(|e| {
-                    MirEvalError::InFunction(
-                        Box::new(MirEvalError::MirLowerError(imp, e)),
-                        vec![(Either::Left(imp), span, locals.body.owner)],
-                    )
-                })?;
+            let mir_body = monomorphized_mir_body(
+                self.db,
+                imp.into(),
+                generic_args.store(),
+                self.param_env.store(),
+            )
+            .map_err(|e| {
+                MirEvalError::InFunction(
+                    Box::new(MirEvalError::MirLowerError(imp, e.clone())),
+                    vec![(Either::Left(imp), span, locals.body.owner)],
+                )
+            })?;
             MirOrDynIndex::Mir(mir_body)
         };
         self.mir_or_dyn_index_cache.borrow_mut().insert((def, generic_args), r.clone());
@@ -2909,8 +2918,11 @@ impl<'a, 'db> Evaluator<'a, 'db> {
         };
         let static_data = StaticSignature::of(self.db, st);
         let result = if !static_data.flags.contains(StaticFlags::EXTERN) {
-            let allocation = self.db.const_eval_static(st).map_err(|e| {
-                MirEvalError::ConstEvalError(static_data.name.as_str().to_owned(), Box::new(e))
+            let allocation = const_eval_static(self.db, st).map_err(|e| {
+                MirEvalError::ConstEvalError(
+                    static_data.name.as_str().to_owned(),
+                    Box::new(e.clone()),
+                )
             })?;
             self.allocate_allocation_in_heap(locals, allocation)?
         } else {
@@ -2929,7 +2941,7 @@ impl<'a, 'db> Evaluator<'a, 'db> {
     }
 
     fn const_eval_discriminant(&self, variant: EnumVariantId) -> Result<'db, i128> {
-        let r = self.db.const_eval_discriminant(variant);
+        let r = const_eval_discriminant(self.db, variant);
         match r {
             Ok(r) => Ok(r),
             Err(e) => {
@@ -2989,7 +3001,8 @@ impl<'a, 'db> Evaluator<'a, 'db> {
         );
         if let Either::Left(drop_impl) = drop_impl
             && matches!(drop_impl.lookup(self.db).container, ItemContainerId::ImplId(_))
-            && let Ok(body) = self.db.monomorphized_mir_body(
+            && let Ok(body) = monomorphized_mir_body(
+                self.db,
                 drop_impl.into(),
                 drop_args.store(),
                 self.param_env.store(),
@@ -3096,8 +3109,7 @@ pub fn render_const_using_debug_impl<'db>(
     let mut evaluator = Evaluator::new(db, owner, false, None)?;
     let locals = &Locals {
         ptr: ArenaMap::new(),
-        body: db
-            .mir_body(owner)
+        body: mir_body(db, owner)
             .map_err(|_| MirEvalError::NotSupported("unreachable".to_owned()))?,
         drop_flags: DropFlags::default(),
     };
@@ -3142,7 +3154,8 @@ pub fn render_const_using_debug_impl<'db>(
         not_supported!("std::fmt::format not found");
     };
     let interval = evaluator.interpret_mir(
-        db.mir_body(format_fn.into()).map_err(|e| MirEvalError::MirLowerError(format_fn, e))?,
+        mir_body(db, format_fn.into())
+            .map_err(|e| MirEvalError::MirLowerError(format_fn, e.clone()))?,
         [IntervalOrOwned::Borrowed(Interval { addr: arguments, size: ptr_size * 2 })].into_iter(),
     )?;
     let message_string = interval.get(&evaluator)?;

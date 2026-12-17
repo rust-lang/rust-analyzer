@@ -4,20 +4,17 @@ use hir_def::{
     hir::{ExprId, RecordFieldPat},
     signatures::VariantFields,
 };
+use hir_ty::{BindingMode, ByRef, method_resolution::CandidateId, next_solver::GenericArgs};
 use rustc_type_ir::inherent::{IntoKind, Ty as _};
 
-use crate::{
-    BindingMode, ByRef,
-    mir::{
-        FieldIndex, LocalId, MutBorrowKind, Operand, OperandKind, Place, Projection,
-        lower::{
-            BasicBlockId, BinOp, BindingId, BorrowKind, Expr, Idx, MemoryMap, MirLowerCtx,
-            MirLowerError, MirSpan, Pat, PatId, PlaceElem, ProjectionElem, ResolveValueResult,
-            Result, Rvalue, SwitchTargets, TerminatorKind, Ty, TyKind, ValueNs, VariantId,
-        },
+use crate::mir::{
+    FieldIndex, LocalId, MutBorrowKind, Operand, OperandKind, Place, Projection,
+    lower::{
+        BasicBlockId, BinOp, BindingId, BorrowKind, Expr, Idx, MemoryMap, MirLowerCtx,
+        MirLowerError, MirSpan, Pat, PatId, PlaceElem, ProjectionElem, ResolveValueResult, Result,
+        Rvalue, SwitchTargets, TerminatorKind, Ty, TyKind, ValueNs, VariantId,
     },
 };
-use crate::{method_resolution::CandidateId, next_solver::GenericArgs};
 
 macro_rules! not_supported {
     ($x: expr) => {

@@ -14,6 +14,7 @@ use hir_def::{
     signatures::{ConstSignature, EnumSignature, FunctionSignature, StaticSignature},
 };
 use hir_expand::{Lookup, name::Name};
+use hir_mir::mir::mir_body_for_closure;
 use la_arena::ArenaMap;
 use macros::extension;
 use rustc_type_ir::inherent::IntoKind;
@@ -159,7 +160,7 @@ impl<'a, 'db> MirPrettyCtx<'a, 'db> {
     }
 
     fn for_closure(&mut self, closure: InternedClosureId<'db>) {
-        let body = match self.db.mir_body_for_closure(closure) {
+        let body = match mir_body_for_closure(self.db, closure) {
             Ok(it) => it,
             Err(e) => {
                 wln!(self, "// error in {closure:?}: {e:?}");

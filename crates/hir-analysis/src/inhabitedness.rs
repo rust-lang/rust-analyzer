@@ -7,11 +7,10 @@ use hir_def::{
 use rustc_hash::FxHashSet;
 use rustc_type_ir::{TypeSuperVisitable, TypeVisitable, TypeVisitor, inherent::IntoKind};
 
-use crate::{
-    consteval::try_const_usize,
+use hir_ty::{
     db::HirDatabase,
     next_solver::{
-        DbInterner, EarlyBinder, GenericArgs, ParamEnv, Ty, TyKind,
+        DbInterner, EarlyBinder, GenericArgs, ParamEnv, Ty, TyKind, TypingEnv,
         infer::{InferCtxt, traits::ObligationCause},
         obligation_ctxt::ObligationCtxt,
     },
@@ -20,13 +19,14 @@ use crate::{
 // FIXME: Turn this into a query, it can be quite slow
 /// Checks whether a type is visibly uninhabited from a particular module.
 pub fn is_ty_uninhabited_from<'db>(
-    infcx: &InferCtxt<'db>,
+    db: &'db dyn HirDatabase,
+    env: TypingEnv<'db>,
     ty: Ty<'db>,
     target_mod: ModuleId,
-    env: ParamEnv<'db>,
 ) -> bool {
     let _p = tracing::info_span!("is_ty_uninhabited_from", ?ty).entered();
-    let mut uninhabited_from = UninhabitedFrom::new(infcx, target_mod, env);
+    let infcx = env.infcx(db);
+    let mut uninhabited_from = UninhabitedFrom::new(&infcx, target_mod, env.param_env);
     let inhabitedness = ty.visit_with(&mut uninhabited_from);
     inhabitedness == BREAK_VISIBLY_UNINHABITED
 }
@@ -34,15 +34,16 @@ pub fn is_ty_uninhabited_from<'db>(
 // FIXME: Turn this into a query, it can be quite slow
 /// Checks whether a variant is visibly uninhabited from a particular module.
 pub fn is_enum_variant_uninhabited_from<'db>(
-    infcx: &InferCtxt<'db>,
+    db: &'db dyn HirDatabase,
+    env: TypingEnv<'db>,
     variant: EnumVariantId,
     subst: GenericArgs<'db>,
     target_mod: ModuleId,
-    env: ParamEnv<'db>,
 ) -> bool {
     let _p = tracing::info_span!("is_enum_variant_uninhabited_from").entered();
 
-    let mut uninhabited_from = UninhabitedFrom::new(infcx, target_mod, env);
+    let infcx = env.infcx(db);
+    let mut uninhabited_from = UninhabitedFrom::new(&infcx, target_mod, env.param_env);
     let inhabitedness = uninhabited_from.visit_variant(variant.into(), subst);
     inhabitedness == BREAK_VISIBLY_UNINHABITED
 }
@@ -85,7 +86,7 @@ impl<'db> TypeVisitor<DbInterner<'db>> for UninhabitedFrom<'_, 'db> {
             TyKind::Adt(adt, subst) => self.visit_adt(adt.def_id(), subst),
             TyKind::Never => BREAK_VISIBLY_UNINHABITED,
             TyKind::Tuple(..) => ty.super_visit_with(self),
-            TyKind::Array(item_ty, len) => match try_const_usize(self.infcx.interner.db, len) {
+            TyKind::Array(item_ty, len) => match self.infcx.interner.db.try_const_usize(len) {
                 Some(0) | None => CONTINUE_OPAQUELY_INHABITED,
                 Some(1..) => item_ty.visit_with(self),
             },

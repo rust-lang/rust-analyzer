@@ -22,7 +22,7 @@ rustc-hash.workspace = true
 la-arena.workspace = true
 triomphe.workspace = true
 typed-arena = "2.0.2"
-rustc_apfloat = "0.2.3"
+rustc_apfloat.workspace = true
 salsa.workspace = true
 
 ra-ap-rustc_abi.workspace = true
@@ -41,6 +41,7 @@ syntax.workspace = true
 span.workspace = true
 hir-ty.workspace = true
 hir-analysis.workspace = true
+hir-mir.workspace = true
 
 [dev-dependencies]
 expect-test = "1.5.1"

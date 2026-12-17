@@ -2,56 +2,27 @@
 
 use base_db::Crate;
 use hir_def::{
-    ConstId, EnumVariantId, ExpressionStoreOwnerId, HasModule, StaticId,
-    attrs::AttrFlags,
-    expr_store::{Body, ExpressionStore, HygieneId, path::Path},
+    ExpressionStoreOwnerId,
+    expr_store::{ExpressionStore, HygieneId, path::Path},
     hir::{Expr, ExprId, Literal},
     resolver::{Resolver, ValueNs},
 };
-use hir_expand::Lookup;
+use hir_ty::{
+    Span,
+    db::{AnonConstId, AnonConstLoc, GeneralConstId, HirDatabase},
+    generics::Generics,
+    lower::LoweringMode,
+    next_solver::{
+        Const, Consts, DbInterner, DefaultAny, GenericArgs, ParamConst, ScalarInt,
+        StoredEarlyBinder, Ty, TyKind, UnevaluatedConst, ValTreeKind,
+    },
+};
 use rustc_abi::Size;
 use rustc_apfloat::Float;
 use rustc_ast_ir::Mutability;
 use rustc_type_ir::inherent::{Const as _, GenericArgs as _, IntoKind, Ty as _};
-use salsa::SalsaValue;
 
-use crate::{
-    ParamEnvAndCrate, Span,
-    db::{AnonConstId, AnonConstLoc, GeneralConstId, HirDatabase},
-    generics::Generics,
-    lower::LoweringMode,
-    mir::{IsSigned, MirEvalError, MirLowerError, pad16},
-    next_solver::{
-        Allocation, Const, ConstKind, Consts, DbInterner, DefaultAny, FreeConstAliasId,
-        GeneralConstIdWrapper, GenericArgs, InherentAssocConstId, ParamConst, ScalarInt,
-        StoredAllocation, StoredEarlyBinder, StoredGenericArgs, TraitAssocConstId, Ty, TyKind,
-        UnevaluatedConst, UnevaluatedConstKind, ValTreeKind, default_types,
-    },
-    traits::StoredParamEnvAndCrate,
-};
-
-use super::mir::interpret_mir;
-
-#[derive(Debug, Clone, PartialEq, Eq, SalsaValue)]
-pub enum ConstEvalError<'db> {
-    MirLowerError(MirLowerError<'db>),
-    MirEvalError(MirEvalError<'db>),
-}
-
-impl<'db> From<MirLowerError<'db>> for ConstEvalError<'db> {
-    fn from(value: MirLowerError<'db>) -> Self {
-        match value {
-            MirLowerError::ConstEvalError(_, e) => *e,
-            _ => ConstEvalError::MirLowerError(value),
-        }
-    }
-}
-
-impl<'db> From<MirEvalError<'db>> for ConstEvalError<'db> {
-    fn from(value: MirEvalError<'db>) -> Self {
-        ConstEvalError::MirEvalError(value)
-    }
-}
+use crate::next_solver::UnevaluatedConstKind;
 
 /// Interns a constant scalar with the given type
 fn intern_const_ref<'db>(
@@ -202,101 +173,6 @@ pub fn usize_const<'db>(db: &'db dyn HirDatabase, value: Option<u128>, krate: Cr
     };
     Const::new_valtree(interner, usize_ty, ValTreeKind::Leaf(scalar))
 }
-
-pub fn allocation_as_usize(ec: Allocation<'_>) -> u128 {
-    u128::from_le_bytes(pad16(&ec.memory, IsSigned::No))
-}
-
-pub fn try_const_usize<'db>(db: &'db dyn HirDatabase, c: Const<'db>) -> Option<u128> {
-    match c.kind() {
-        ConstKind::Param(_) => None,
-        ConstKind::Infer(_) => None,
-        ConstKind::Bound(_, _) => None,
-        ConstKind::Placeholder(_) => None,
-        ConstKind::Unevaluated(unevaluated_const) => match unevaluated_const.kind {
-            UnevaluatedConstKind::Projection { def_id: TraitAssocConstId(id) }
-            | UnevaluatedConstKind::Inherent { def_id: InherentAssocConstId(id) }
-            | UnevaluatedConstKind::Free { def_id: FreeConstAliasId(id) }
-            | UnevaluatedConstKind::Anon {
-                def_id: GeneralConstIdWrapper(GeneralConstId::ConstId(id)),
-            } => {
-                let subst = unevaluated_const.args;
-                let ec = db.const_eval(id, subst, None).ok()?;
-                Some(allocation_as_usize(ec))
-            }
-            UnevaluatedConstKind::Anon {
-                def_id: GeneralConstIdWrapper(GeneralConstId::StaticId(id)),
-            } => {
-                let ec = db.const_eval_static(id).ok()?;
-                Some(allocation_as_usize(ec))
-            }
-            UnevaluatedConstKind::Anon {
-                def_id: GeneralConstIdWrapper(GeneralConstId::AnonConstId(id)),
-            } => {
-                let subst = unevaluated_const.args;
-                let ec = db.anon_const_eval(id, subst, None).ok()?;
-                Some(allocation_as_usize(ec))
-            }
-        },
-        ConstKind::Value(val) => {
-            if val.ty == default_types().types.usize {
-                Some(val.value.inner().to_leaf().to_uint_unchecked())
-            } else {
-                None
-            }
-        }
-        ConstKind::Error(_) => None,
-        ConstKind::Expr(_) => None,
-    }
-}
-
-pub fn allocation_as_isize(ec: Allocation<'_>) -> i128 {
-    i128::from_le_bytes(pad16(&ec.memory, IsSigned::Yes))
-}
-
-pub fn try_const_isize<'db>(db: &'db dyn HirDatabase, c: Const<'db>) -> Option<i128> {
-    match c.kind() {
-        ConstKind::Param(_) => None,
-        ConstKind::Infer(_) => None,
-        ConstKind::Bound(_, _) => None,
-        ConstKind::Placeholder(_) => None,
-        ConstKind::Unevaluated(unevaluated_const) => match unevaluated_const.kind {
-            UnevaluatedConstKind::Projection { def_id: TraitAssocConstId(id) }
-            | UnevaluatedConstKind::Inherent { def_id: InherentAssocConstId(id) }
-            | UnevaluatedConstKind::Free { def_id: FreeConstAliasId(id) }
-            | UnevaluatedConstKind::Anon {
-                def_id: GeneralConstIdWrapper(GeneralConstId::ConstId(id)),
-            } => {
-                let subst = unevaluated_const.args;
-                let ec = db.const_eval(id, subst, None).ok()?;
-                Some(allocation_as_isize(ec))
-            }
-            UnevaluatedConstKind::Anon {
-                def_id: GeneralConstIdWrapper(GeneralConstId::StaticId(id)),
-            } => {
-                let ec = db.const_eval_static(id).ok()?;
-                Some(allocation_as_isize(ec))
-            }
-            UnevaluatedConstKind::Anon {
-                def_id: GeneralConstIdWrapper(GeneralConstId::AnonConstId(id)),
-            } => {
-                let subst = unevaluated_const.args;
-                let ec = db.anon_const_eval(id, subst, None).ok()?;
-                Some(allocation_as_isize(ec))
-            }
-        },
-        ConstKind::Value(val) => {
-            if val.ty == default_types().types.isize {
-                Some(val.value.inner().to_leaf().to_int_unchecked())
-            } else {
-                None
-            }
-        }
-        ConstKind::Error(_) => None,
-        ConstKind::Expr(_) => None,
-    }
-}
-
 #[derive(Debug)]
 pub(crate) enum CreateConstError<'db> {
     UsedForbiddenParam,
@@ -438,163 +314,5 @@ pub(crate) fn create_anon_const<'a, 'db>(
                 ),
             ))
         }
-    }
-}
-
-#[salsa::tracked(cycle_result = const_eval_discriminant_cycle_result, returns(clone))]
-pub(crate) fn const_eval_discriminant_variant<'db>(
-    db: &'db dyn HirDatabase,
-    variant_id: EnumVariantId,
-) -> Result<i128, ConstEvalError<'db>> {
-    let def = variant_id.into();
-    let body = Body::of(db, def);
-    let loc = variant_id.lookup(db);
-    if matches!(body[body.root_expr()], Expr::Missing) {
-        let prev_idx = loc.index(db).checked_sub(1);
-        let value = match prev_idx {
-            Some(prev_idx) => {
-                1 + db.const_eval_discriminant(loc.parent.enum_variants(db).variants[prev_idx].0)?
-            }
-            _ => 0,
-        };
-        return Ok(value);
-    }
-
-    let repr = AttrFlags::repr(db, loc.parent.into());
-    let is_signed = repr.and_then(|repr| repr.int).is_none_or(|int| int.is_signed());
-
-    let mir_body = db.monomorphized_mir_body(
-        def.into(),
-        GenericArgs::empty().store(),
-        ParamEnvAndCrate {
-            param_env: db.trait_environment(def.generic_def(db)),
-            krate: def.krate(db),
-        }
-        .store(),
-    )?;
-    let c = interpret_mir(db, mir_body, false, None)?.0?;
-    let c = if is_signed { allocation_as_isize(c) } else { allocation_as_usize(c) as i128 };
-    Ok(c)
-}
-
-fn const_eval_discriminant_cycle_result<'db>(
-    _: &'db dyn HirDatabase,
-    _: salsa::Id,
-    _: EnumVariantId,
-) -> Result<i128, ConstEvalError<'db>> {
-    Err(ConstEvalError::MirLowerError(MirLowerError::Loop))
-}
-
-pub(crate) fn const_eval<'db>(
-    db: &'db dyn HirDatabase,
-    def: ConstId,
-    subst: GenericArgs<'db>,
-    trait_env: Option<ParamEnvAndCrate<'db>>,
-) -> Result<Allocation<'db>, ConstEvalError<'db>> {
-    return match const_eval_query(db, def, subst.store(), trait_env.map(|env| env.store())) {
-        Ok(konst) => Ok(konst.as_ref()),
-        Err(err) => Err(err.clone()),
-    };
-
-    #[salsa::tracked(returns(ref), cycle_result = const_eval_cycle_result)]
-    pub(crate) fn const_eval_query<'db>(
-        db: &'db dyn HirDatabase,
-        def: ConstId,
-        subst: StoredGenericArgs,
-        trait_env: Option<StoredParamEnvAndCrate>,
-    ) -> Result<StoredAllocation, ConstEvalError<'db>> {
-        let body = db.monomorphized_mir_body(
-            def.into(),
-            subst,
-            ParamEnvAndCrate { param_env: db.trait_environment(def.into()), krate: def.krate(db) }
-                .store(),
-        )?;
-        let c = interpret_mir(db, body, false, trait_env.as_ref().map(|env| env.as_ref(db)))?.0?;
-        Ok(c.store())
-    }
-
-    pub(crate) fn const_eval_cycle_result<'db>(
-        _: &'db dyn HirDatabase,
-        _: salsa::Id,
-        _: ConstId,
-        _: StoredGenericArgs,
-        _: Option<StoredParamEnvAndCrate>,
-    ) -> Result<StoredAllocation, ConstEvalError<'db>> {
-        Err(ConstEvalError::MirLowerError(MirLowerError::Loop))
-    }
-}
-
-pub(crate) fn anon_const_eval<'db>(
-    db: &'db dyn HirDatabase,
-    def: AnonConstId<'db>,
-    subst: GenericArgs<'db>,
-    trait_env: Option<ParamEnvAndCrate<'db>>,
-) -> Result<Allocation<'db>, ConstEvalError<'db>> {
-    return match anon_const_eval_query(db, def, subst.store(), trait_env.map(|env| env.store())) {
-        Ok(konst) => Ok(konst.as_ref()),
-        Err(err) => Err(err.clone()),
-    };
-
-    #[salsa::tracked(returns(ref), cycle_result = anon_const_eval_cycle_result)]
-    pub(crate) fn anon_const_eval_query<'db>(
-        db: &'db dyn HirDatabase,
-        def: AnonConstId<'db>,
-        subst: StoredGenericArgs,
-        trait_env: Option<StoredParamEnvAndCrate>,
-    ) -> Result<StoredAllocation, ConstEvalError<'db>> {
-        let body = db.monomorphized_mir_body(
-            def.into(),
-            subst,
-            ParamEnvAndCrate {
-                param_env: db.trait_environment(def.loc(db).owner.generic_def(db)),
-                krate: def.krate(db),
-            }
-            .store(),
-        )?;
-        let c = interpret_mir(db, body, false, trait_env.as_ref().map(|env| env.as_ref(db)))?.0?;
-        Ok(c.store())
-    }
-
-    pub(crate) fn anon_const_eval_cycle_result<'db>(
-        _: &'db dyn HirDatabase,
-        _: salsa::Id,
-        _: AnonConstId<'db>,
-        _: StoredGenericArgs,
-        _: Option<StoredParamEnvAndCrate>,
-    ) -> Result<StoredAllocation, ConstEvalError<'db>> {
-        Err(ConstEvalError::MirLowerError(MirLowerError::Loop))
-    }
-}
-
-pub(crate) fn const_eval_static<'db>(
-    db: &'db dyn HirDatabase,
-    def: StaticId,
-) -> Result<Allocation<'db>, ConstEvalError<'db>> {
-    return match const_eval_static_query(db, def) {
-        Ok(konst) => Ok(konst.as_ref()),
-        Err(err) => Err(err.clone()),
-    };
-
-    #[salsa::tracked(returns(ref), cycle_result = const_eval_static_cycle_result)]
-    pub(crate) fn const_eval_static_query<'db>(
-        db: &'db dyn HirDatabase,
-        def: StaticId,
-    ) -> Result<StoredAllocation, ConstEvalError<'db>> {
-        let body = db.monomorphized_mir_body(
-            def.into(),
-            GenericArgs::empty().store(),
-            ParamEnvAndCrate { param_env: db.trait_environment(def.into()), krate: def.krate(db) }
-                .store(),
-        )?;
-        let c = interpret_mir(db, body, false, None)?.0?;
-        Ok(c.store())
-    }
-
-    pub(crate) fn const_eval_static_cycle_result<'db>(
-        _: &'db dyn HirDatabase,
-        _: salsa::Id,
-        _: StaticId,
-    ) -> Result<StoredAllocation, ConstEvalError<'db>> {
-        Err(ConstEvalError::MirLowerError(MirLowerError::Loop))
     }
 }
