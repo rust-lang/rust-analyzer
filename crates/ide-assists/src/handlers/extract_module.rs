@@ -1,4 +1,4 @@
-use std::{iter::once, ops::RangeInclusive};
+use std::iter::once;
 
 use hir::{HasSource, ModuleSource};
 use ide_db::{
@@ -70,14 +70,12 @@ pub(crate) fn extract_module(acc: &mut Assists, ctx: &AssistContext<'_, '_>) -> 
     }
 
     let selection_range = ctx.selection_trimmed();
-    let (mut module, module_text_range) = if let Some(item) = ast::Item::cast(node.clone()) {
-        let module = extract_single_target(&item);
-        (module, node.text_range())
+    let mut module = if let Some(item) = ast::Item::cast(node.clone()) {
+        extract_single_target(&item)
     } else {
-        let (module, range) = extract_child_target(&node, selection_range)?;
-        let module_text_range = range.start().text_range().cover(range.end().text_range());
-        (module, module_text_range)
+        extract_child_target(&node, selection_range)?
     };
+    let module_text_range = module.selection_exact;
     if module.body_items.is_empty() {
         return None;
     }
@@ -126,7 +124,7 @@ pub(crate) fn extract_module(acc: &mut Assists, ctx: &AssistContext<'_, '_>) -> 
 
             builder.edit_file(ctx.vfs_file_id());
             use_stmts_to_be_inserted.into_iter().for_each(|(_, use_stmt)| {
-                builder.insert(ctx.selection_trimmed().end(), format!("\n{use_stmt}"));
+                builder.insert(module.selection_exact.end(), format!("\n{use_stmt}"));
             });
 
             let import_items = module.resolve_imports(curr_parent_module, ctx, &make);
@@ -188,7 +186,7 @@ pub(crate) fn extract_module(acc: &mut Assists, ctx: &AssistContext<'_, '_>) -> 
 
 fn generate_module_def(
     parent_impl: &Option<ast::Impl>,
-    Module { name, body_items, use_items }: &Module,
+    Module { name, body_items, use_items, .. }: &Module,
     make: &SyntaxFactory,
 ) -> ast::Module {
     let items: Vec<_> = if let Some(impl_) = parent_impl.as_ref()
@@ -244,6 +242,7 @@ struct Module {
     /// we can directly take these items and keep them outside generated impl block inside
     /// generated module.
     use_items: Vec<ast::Item>,
+    selection_exact: TextRange,
 }
 
 fn extract_single_target(node: &ast::Item) -> Module {
@@ -253,23 +252,24 @@ fn extract_single_target(node: &ast::Item) -> Module {
         (vec![node.clone()], Vec::new())
     };
     let name = "modname";
-    Module { name, body_items, use_items }
+    Module { name, body_items, use_items, selection_exact: node.syntax().text_range() }
 }
 
-fn extract_child_target(
-    node: &SyntaxNode,
-    selection_range: TextRange,
-) -> Option<(Module, RangeInclusive<SyntaxNode>)> {
+fn extract_child_target(node: &SyntaxNode, selection_range: TextRange) -> Option<Module> {
     let selected_nodes = node
         .children()
         .filter(|node| selection_range.contains_range(node.text_range()))
         .filter_map(ast::Item::cast)
         .collect_vec();
+
     let start = selected_nodes.first()?.syntax().clone();
     let end = selected_nodes.last()?.syntax().clone();
+    let selection_exact = start.text_range().cover(end.text_range());
+
     let (use_items, body_items): (Vec<ast::Item>, Vec<ast::Item>) =
         selected_nodes.into_iter().partition(|item| matches!(item, ast::Item::Use(..)));
-    Some((Module { name: "modname", body_items, use_items }, start..=end))
+
+    Some(Module { name: "modname", body_items, use_items, selection_exact })
 }
 
 impl Module {
@@ -557,7 +557,6 @@ impl Module {
         make: &SyntaxFactory,
     ) -> Option<TextRange> {
         //We only need to find in the current file
-        let selection_range = ctx.selection_trimmed();
         let file_id = ctx.file_id();
         let usage_res = def.usages(&ctx.sema).in_scope(&SearchScope::single_file(file_id)).all();
 
@@ -572,7 +571,7 @@ impl Module {
                 .filter(|x| find_node_at_range::<ast::Use>(file.syntax(), x.range).is_none())
                 .filter_map(|x| find_node_at_range::<ast::Path>(file.syntax(), x.range))
             {
-                let in_selection = selection_range.contains_range(x.syntax().text_range());
+                let in_selection = self.selection_exact.contains_range(x.syntax().text_range());
                 uses_exist_in_sel |= in_selection;
                 uses_exist_out_sel |= !in_selection;
 
@@ -586,7 +585,7 @@ impl Module {
             def,
             ctx,
             curr_parent_module,
-            selection_range,
+            self.selection_exact,
             file_id.file_id(ctx.db()),
         );
 
@@ -597,7 +596,7 @@ impl Module {
             .flat_map(|(_, refs)| refs.into_iter().rev())
             .find_map(|fref| find_node_at_range(file.syntax(), fref.range));
         let use_stmt_not_in_sel = use_stmt.as_ref().is_some_and(|use_stmt| {
-            !selection_range.contains_range(use_stmt.syntax().text_range())
+            !self.selection_exact.contains_range(use_stmt.syntax().text_range())
         });
 
         let mut use_tree_paths: Option<Vec<ast::Path>> = None;
@@ -1859,6 +1858,40 @@ fn main() {
 }
 "#,
         );
+
+        check_assist(
+            extract_module,
+            r#"
+$0struct Point;
+
+pub enum Direction {
+    Horizontal,
+    Vertical,
+}
+use Direction::{Horizontal, Vertical};
+
+fn$0 main() {
+    let x = Vertical;
+}
+"#,
+            r#"
+mod modname {
+    use Direction::{Horizontal, Vertical};
+
+    pub(crate) struct Point;
+
+    pub enum Direction {
+        Horizontal,
+        Vertical,
+    }
+}
+use modname::Direction::{Horizontal, Vertical};
+
+fn main() {
+    let x = Vertical;
+}
+"#,
+        );
     }
 
     #[test]
@@ -1911,5 +1944,34 @@ mod modname {
 }
             ",
         )
+    }
+
+    #[test]
+    fn regression_23831() {
+        check_assist(
+            extract_module,
+            r"
+fn helper() -> i32 { 3 }
+
+fn $0target()$0 -> i32 { helper() }
+
+fn main() {
+    let _ = target();
+}
+            ",
+            r"
+fn helper() -> i32 { 3 }
+
+mod modname {
+    use super::helper;
+
+    pub(crate) fn target() -> i32 { helper() }
+}
+
+fn main() {
+    let _ = modname::target();
+}
+            ",
+        );
     }
 }
