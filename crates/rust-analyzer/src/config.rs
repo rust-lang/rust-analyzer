@@ -3607,7 +3607,8 @@ struct GlobalWorkspaceLocalConfigInput {
 
 impl GlobalWorkspaceLocalConfigInput {
     const FIELDS: &'static [&'static [&'static str]] =
-        &[GlobalConfigInput::FIELDS, LocalConfigInput::FIELDS];
+        &[GlobalConfigInput::FIELDS, WorkspaceConfigInput::FIELDS, LocalConfigInput::FIELDS];
+
     fn from_toml(
         toml: toml::Table,
         error_sink: &mut Vec<(String, toml::de::Error)>,
