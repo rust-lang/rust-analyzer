@@ -2737,6 +2737,7 @@ impl Config {
         GotoImplementationConfig {
             filter_adjacent_derive_implementations: *self
                 .gotoImplementations_filterAdjacentDerives(),
+            definitions_only: false,
         }
     }
 
