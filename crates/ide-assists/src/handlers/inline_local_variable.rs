@@ -7,7 +7,7 @@ use ide_db::{
 };
 use syntax::{
     Direction, T, TextRange,
-    ast::{self, AstNode, AstToken, HasName},
+    ast::{self, AstNode, AstToken, HasName, edit::AstNodeEdit},
     syntax_editor::{Element, Position, SyntaxEditor},
 };
 
@@ -60,6 +60,9 @@ pub(crate) fn inline_local_variable(acc: &mut Assists, ctx: &AssistContext<'_, '
             _ => false,
         }
     };
+    let target_krate = references
+        .first()
+        .and_then(|it| Some(ctx.sema.scope(&it.name.syntax().ancestors().next()?)?.krate()))?;
 
     acc.add(
         AssistId::refactor_inline("inline_local_variable"),
@@ -68,6 +71,7 @@ pub(crate) fn inline_local_variable(acc: &mut Assists, ctx: &AssistContext<'_, '
         |builder| {
             let editor = builder.make_editor(source);
             let make = editor.make();
+
             if delete_let
                 && let Some(original) = original_range_in(file_id, &ctx.sema, let_stmt.syntax())
             {
@@ -87,15 +91,23 @@ pub(crate) fn inline_local_variable(acc: &mut Assists, ctx: &AssistContext<'_, '
                 }
             }
 
+            let initializer_expr = crate::utils::pretty_node_inside_macro(
+                initializer_expr.reset_indent(),
+                &ctx.sema,
+                ctx.sema.hir_file_for(initializer_expr.syntax()),
+                target_krate,
+            );
+
             for FileReference { range, name, .. } in references {
                 let Some(name) = name.as_name_ref().cloned() else { continue };
+                let place = cover_edit_range(source, range);
+                let level = ast::edit::IndentLevel::from_element(place.start());
                 let replacement = if needs_parens(&name) {
-                    make.expr_paren(initializer_expr.clone()).into()
+                    make.expr_paren(initializer_expr.indent(level)).into()
                 } else {
-                    initializer_expr.clone()
+                    initializer_expr.indent(level)
                 };
 
-                let place = cover_edit_range(source, range);
                 if ast::RecordExprField::for_field_name(&name).is_some() {
                     cov_mark::hit!(inline_field_shorthand);
                     editor.insert_all(
@@ -1071,6 +1083,31 @@ macro_rules! i {
 fn f() {
     i!();
     _ = 0;
+}
+"#,
+        );
+        check_assist(
+            inline_local_variable,
+            r#"
+macro_rules! i {
+    ($($t:tt)*) => { $($t)* }
+}
+fn f() {
+    i!(let $0xyz = match () {
+        () => 0 as f32,
+    };);
+    _ = xyz;
+}
+"#,
+            r#"
+macro_rules! i {
+    ($($t:tt)*) => { $($t)* }
+}
+fn f() {
+    i!();
+    _ = match (){
+        () => 0 as f32,
+    };
 }
 "#,
         );
