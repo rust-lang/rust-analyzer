@@ -203,12 +203,27 @@ impl<'db> rustc_type_ir::InferCtxtLike for InferCtxt<'db> {
         )
     }
 
-    fn enter_forall<T: TypeFoldable<DbInterner<'db>> + Clone, U>(
+    fn enter_forall_without_assumptions<T: TypeFoldable<DbInterner<'db>> + Clone, U>(
         &self,
         value: Binder<'db, T>,
         f: impl FnOnce(T) -> U,
     ) -> U {
         self.enter_forall(value, f)
+    }
+
+    fn enter_forall_with_empty_assumptions<T: TypeFoldable<DbInterner<'db>>, U>(
+        &self,
+        value: Binder<'db, T>,
+        f: impl FnOnce(T) -> U,
+    ) -> U {
+        self.enter_forall(value, |value| {
+            let _u = self.universe();
+            // FIXME
+            // self.placeholder_assumptions_for_next_solver
+            //     .borrow_mut()
+            //     .insert(u, region_constraint::Assumptions::empty());
+            f(value)
+        })
     }
 
     fn equate_ty_vids_raw(&self, a: rustc_type_ir::TyVid, b: rustc_type_ir::TyVid) {
