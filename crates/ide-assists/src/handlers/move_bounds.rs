@@ -156,6 +156,11 @@ mod tests {
             r#"trait T<'a: 'static, $0T: u32>: Super {}"#,
             r#"trait T<'a, T>: Super where 'a: 'static, T: u32 {}"#,
         );
+        check_assist(
+            move_bounds_to_where_clause,
+            r#"trait T<'a: 'static, $0T: u32>: Super + Sized {}"#,
+            r#"trait T<'a, T>: Super + Sized where 'a: 'static, T: u32 {}"#,
+        );
     }
 
     #[test]
