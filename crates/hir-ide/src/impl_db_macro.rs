@@ -8,14 +8,17 @@ macro_rules! impl_hir_database {
                 __private::{
                     base_db::{Crate, target::TargetLoadError},
                     hir_analysis,
-                    hir_def::{AdtId, GenericDefId, ImplId, ModuleId, TraitId},
+                    hir_def::{AdtId, EnumVariantId, GenericDefId, ImplId, ModuleId, TraitId},
                     hir_ty, salsa,
                     std::sync::LazyLock,
                 },
+                Representability,
                 db::HirDatabase,
                 display::{DisplayTarget, HirDisplay},
                 layout::{Layout, LayoutError, TargetDataLayout},
-                next_solver::{StoredGenericArgs, StoredTy, Ty, TypingEnv},
+                next_solver::{
+                    GenericArgs, StoredGenericArgs, StoredTy, Ty, TypingEnv, VariancesOf,
+                },
                 traits::StoredParamEnvAndCrate,
             };
 
