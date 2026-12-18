@@ -118,7 +118,7 @@ export function matchingBrace(ctx: CtxInit): Cmd {
             ),
         });
         editor.selections = editor.selections.map((sel, idx) => {
-            const position = unwrapUndefinable(response[idx]);
+            const position = unwrapUndefinable(response[idx][1]);
             const active = client.protocol2CodeConverter.asPosition(position);
             const anchor = sel.isEmpty ? active : sel.anchor;
             return new vscode.Selection(anchor, active);
