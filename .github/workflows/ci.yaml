@@ -6,6 +6,8 @@ on:
   pull_request:
   merge_group:
 
+permissions: {}
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -25,8 +27,6 @@ defaults:
 jobs:
   changes:
     runs-on: ubuntu-latest
-    permissions:
-      pull-requests: read
     outputs:
       typescript: ${{ steps.filter.outputs.typescript }}
     steps:
