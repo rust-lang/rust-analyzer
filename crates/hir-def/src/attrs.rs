@@ -39,7 +39,7 @@ use tt::TextSize;
 
 use crate::{
     AdtId, AstIdLoc, AttrDefId, FieldId, FunctionId, GenericDefId, HasModule, LifetimeParamId,
-    LocalFieldId, MacroId, ModuleId, TraitId, TypeOrConstParamId, VariantId,
+    LocalFieldId, MacroId, TraitId, TypeOrConstParamId, VariantId,
     hir::generics::{GenericParams, LocalLifetimeParamId, LocalTypeOrConstParamId},
     nameres::ModuleOrigin,
     resolver::{HasResolver, Resolver},
@@ -148,6 +148,7 @@ fn match_attr_flags(attr_flags: &mut AttrFlags, attr: ast::Meta) -> ControlFlow<
                         attr_flags.insert(AttrFlags::IS_EXPORT_NAME_MAIN);
                     }
                 }
+                "rustc_doc_primitive" => attr_flags.insert(AttrFlags::RUSTC_DOC_PRIMITIVE),
                 _ => {}
             }
         }
@@ -359,6 +360,8 @@ bitflags::bitflags! {
         const HAS_RUSTC_MUST_IMPLEMENT_ONE_OF = 1 << 52;
         const RUSTC_DYN_INCOMPATIBLE_TRAIT = 1 << 53;
         const RUSTC_ALWAYS_GCA = 1 << 54;
+
+        const RUSTC_DOC_PRIMITIVE = 1 << 55;
     }
 }
 
@@ -963,6 +966,31 @@ impl AttrFlags {
         }
     }
 
+    pub fn rustc_doc_primitive_val(
+        self,
+        db: &dyn SourceDatabase,
+        owner: AttrDefId,
+    ) -> Option<Symbol> {
+        if !self.contains(AttrFlags::RUSTC_DOC_PRIMITIVE) {
+            return None;
+        }
+
+        return rustc_doc_primitive_val(db, owner);
+
+        #[salsa::tracked(returns(clone))]
+        fn rustc_doc_primitive_val(db: &dyn SourceDatabase, owner: AttrDefId) -> Option<Symbol> {
+            collect_attrs(db, owner, |attr| {
+                if let ast::Meta::KeyValueMeta(attr) = attr
+                    && attr.path().is1("rustc_doc_primitive")
+                    && let Some(message) = attr.value_string()
+                {
+                    return ControlFlow::Break(Symbol::intern(&message));
+                }
+                ControlFlow::Continue(())
+            })
+        }
+    }
+
     #[inline]
     pub fn doc_aliases(
         self,
@@ -1055,15 +1083,15 @@ impl AttrFlags {
     }
 
     #[inline]
-    pub fn doc_keyword(db: &dyn SourceDatabase, owner: ModuleId) -> Option<Symbol> {
-        if !AttrFlags::query(db, AttrDefId::ModuleId(owner)).contains(AttrFlags::HAS_DOC_KEYWORD) {
+    pub fn doc_keyword(db: &dyn SourceDatabase, owner: AttrDefId) -> Option<Symbol> {
+        if !AttrFlags::query(db, owner).contains(AttrFlags::HAS_DOC_KEYWORD) {
             return None;
         }
         return doc_keyword(db, owner);
 
         #[salsa::tracked(returns(clone))]
-        fn doc_keyword(db: &dyn SourceDatabase, owner: ModuleId) -> Option<Symbol> {
-            collect_attrs(db, AttrDefId::ModuleId(owner), |attr| {
+        fn doc_keyword(db: &dyn SourceDatabase, owner: AttrDefId) -> Option<Symbol> {
+            collect_attrs(db, owner, |attr| {
                 if let ast::Meta::TokenTreeMeta(attr) = attr
                     && attr.path().is1("doc")
                     && let Some(tt) = attr.token_tree()

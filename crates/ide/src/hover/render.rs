@@ -9,7 +9,7 @@ use hir::{
 };
 use ide_db::{
     RootDatabase,
-    defs::{Definition, find_std_module},
+    defs::{Definition, find_doc_primitive_keyword_attr, find_std_module},
     documentation::{Documentation, HasDocs},
     famous_defs::FamousDefs,
     generated::lints::{CLIPPY_LINTS, DEFAULT_LINTS, FEATURES},
@@ -250,14 +250,18 @@ pub(super) fn keyword(
     let parent = token.parent()?;
     let famous_defs = FamousDefs(sema, sema.scope(&parent)?.krate());
 
-    let KeywordHint { description, keyword_mod, actions } =
+    let KeywordHint { description, keyword, keyword_mod, actions } =
         keyword_hints(sema, token, parent, edition, display_target);
 
-    let doc_owner = find_std_module(&famous_defs, &keyword_mod, edition)?;
-    let docs = doc_owner.docs_with_rangemap(sema.db)?;
+    let (docs, doc_owner) = find_doc_primitive_keyword_attr(&famous_defs, &keyword)
+        .map(|k| k.docs_with_rangemap(sema.db).zip(Some(Definition::Const(k))))
+        .unwrap_or_else(|| {
+            let doc_owner = find_std_module(&famous_defs, &keyword_mod, display_target.edition)?;
+            doc_owner.docs_with_rangemap(sema.db).zip(Some(Definition::Module(doc_owner)))
+        })?;
     let (markup, range_map) =
         markup(Some(Either::Left(docs)), description, None, None, String::new());
-    let markup = process_markup(sema.db, Definition::Module(doc_owner), &markup, range_map, config);
+    let markup = process_markup(sema.db, doc_owner, &markup, range_map, config);
     Some(HoverResult { markup, actions })
 }
 
@@ -1270,13 +1274,14 @@ fn render_memory_layout<'db>(
 
 struct KeywordHint {
     description: String,
+    keyword: String,
     keyword_mod: String,
     actions: Vec<HoverAction>,
 }
 
 impl KeywordHint {
-    fn new(description: String, keyword_mod: String) -> Self {
-        Self { description, keyword_mod, actions: Vec::default() }
+    fn new(description: String, keyword_mod: String, keyword: String) -> Self {
+        Self { description, keyword_mod, keyword, actions: Vec::default() }
     }
 }
 
@@ -1289,6 +1294,7 @@ fn keyword_hints(
 ) -> KeywordHint {
     match token.kind() {
         T![await] | T![loop] | T![match] | T![unsafe] | T![as] | T![try] | T![if] | T![else] => {
+            let keyword = token.text().to_owned();
             let keyword_mod = format!("{}_keyword", token.text());
 
             match ast::Expr::cast(parent).and_then(|site| sema.type_of_expr(&site)) {
@@ -1308,6 +1314,7 @@ fn keyword_hints(
 
                     KeywordHint {
                         description,
+                        keyword,
                         keyword_mod,
                         actions: HoverAction::goto_type_from_targets(sema, targets, edition)
                             .into_iter()
@@ -1316,21 +1323,28 @@ fn keyword_hints(
                 }
                 _ => KeywordHint {
                     description: token.text().to_owned(),
+                    keyword,
                     keyword_mod,
                     actions: Vec::new(),
                 },
             }
         }
         T![fn] => {
-            let module = match ast::FnPtrType::cast(parent) {
+            let (module, keyword_or_prim) = match ast::FnPtrType::cast(parent) {
                 // treat fn keyword inside function pointer type as primitive
-                Some(_) => format!("prim_{}", token.text()),
-                None => format!("{}_keyword", token.text()),
+                Some(_) => (format!("prim_{}", token.text()), token.text()),
+                None => (format!("{}_keyword", token.text()), token.text()),
             };
-            KeywordHint::new(token.text().to_owned(), module)
+            KeywordHint::new(token.text().to_owned(), module, keyword_or_prim.to_owned())
         }
-        T![Self] => KeywordHint::new(token.text().to_owned(), "self_upper_keyword".into()),
-        _ => KeywordHint::new(token.text().to_owned(), format!("{}_keyword", token.text())),
+        T![Self] => {
+            KeywordHint::new(token.text().to_owned(), "self_upper_keyword".into(), "SelfTy".into())
+        }
+        _ => KeywordHint::new(
+            token.text().to_owned(),
+            format!("{}_keyword", token.text()),
+            token.text().to_owned(),
+        ),
     }
 }
 
