@@ -176,3 +176,43 @@ pub trait Trait {}
         "#]],
     );
 }
+
+#[test]
+fn pred_args() {
+    check(
+        r#"
+trait TraitNoParam {}
+trait TraitWithDefault1<T = Self> {}
+trait TraitWithDefault2<T = ()> {}
+trait TraitWithDefault2<const N: usize = 2> {}
+trait TraitWithAssoc1 { type Item; }
+trait TraitWithAssoc2 { const LEN: usize; }
+trait TraitWithLifetime<'a> {}
+trait TraitWithSuper: TraitWithRequired1<()> {}
+trait TraitWithDefaultAndRequired1<K, T = ()> {}
+trait TraitWithDefaultAndRequired2<const N: usize, T = ()> {}
+trait TraitWithRequired1<K> {}
+trait TraitWithRequired2<const N: usize> {}
+trait TraitWithRequired3<K, const N: usize> {}
+trait TraitWithRequired4<K, V> {}
+impl<T: $0>
+"#,
+        expect![[r#"
+            tt TraitNoParam
+            tt TraitWithAssoc1
+            tt TraitWithAssoc2
+            tt TraitWithDefault1
+            tt TraitWithDefault2
+            tt TraitWithDefaultAndRequired1<…>
+            tt TraitWithDefaultAndRequired2<…>
+            tt TraitWithLifetime
+            tt TraitWithRequired1<…>
+            tt TraitWithRequired2<…>
+            tt TraitWithRequired3<…>
+            tt TraitWithRequired4<…>
+            tt TraitWithSuper
+            kw crate::
+            kw self::
+        "#]],
+    );
+}
