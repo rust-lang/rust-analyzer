@@ -188,14 +188,14 @@ fn compute_return_type_match(
     self_type: hir::Type<'_>,
     ret_type: &hir::Type<'_>,
 ) -> CompletionRelevanceReturnType {
-    let is_construct = |ty: &_| {
+    let is_constructor = |ty: &_| {
         let expected = Some(crate::CompletionRelevanceTypeMatch::Exact);
         match_types(ctx.completion, &self_type, ty) == expected
     };
-    if is_construct(ret_type) {
+    if is_constructor(ret_type) {
         // fn([..]) -> Self
         CompletionRelevanceReturnType::DirectConstructor
-    } else if ret_type.type_arguments().any(|ret_type_arg| is_construct(&ret_type_arg)) {
+    } else if ret_type.type_arguments().any(|ret_type_arg| is_constructor(&ret_type_arg)) {
         // fn([..]) -> Result<Self, E> OR Wrapped<Foo, Self>
         CompletionRelevanceReturnType::Constructor
     } else if ret_type
