@@ -15,6 +15,25 @@ export const prepareTestExplorer = (
     const fileToTestMap: Map<string, vscode.TestItem[]> = new Map();
     const idToRunnableMap: Map<string, ra.Runnable> = new Map();
 
+    const enqueueTests = (
+        request: vscode.TestRunRequest,
+        testRun: vscode.TestRun,
+        exclude: string[] | undefined,
+    ) => {
+        const excludedIds = new Set(exclude || []);
+        const testsToEnqueue = request.include || testController.items;
+        const enqueueTestItem = (test: vscode.TestItem) => {
+            if (excludedIds.has(test.id)) {
+                return;
+            }
+            if (!test.canResolveChildren) {
+                testRun.enqueued(test);
+            }
+            test.children.forEach(enqueueTestItem);
+        };
+        testsToEnqueue.forEach(enqueueTestItem);
+    };
+
     testController.createRunProfile(
         "Run Tests",
         vscode.TestRunProfileKind.Run,
@@ -32,6 +51,7 @@ export const prepareTestExplorer = (
             });
             const include = request.include?.map((x) => x.id);
             const exclude = request.exclude?.map((x) => x.id);
+            enqueueTests(request, currentTestRun, exclude);
             await client.sendRequest(ra.runTest, { include, exclude });
         },
         true,
