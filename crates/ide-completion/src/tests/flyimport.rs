@@ -1400,6 +1400,21 @@ impl<T> Private for T {}
             "#,
         expect![[r#""#]],
     );
+    check(
+        r#"
+//- /lib.rs crate:lib deps:dep
+fn f() {
+    Bar$0
+}
+
+//- /dep.rs crate:dep
+#[doc(hidden)]
+pub enum Foo {
+    Bar,
+}
+            "#,
+        expect![[r#""#]],
+    );
 }
 
 #[test]
