@@ -377,7 +377,7 @@ fn hover_offset(
                 .map(|markup| HoverResult { markup, actions: vec![] })
         };
         let literal = || {
-            render::literal(sema, original_token.clone(), display_target)
+            render::literal(sema, &token, display_target)
                 .map(|markup| HoverResult { markup, actions: vec![] })
         };
         if let Some(result) = keywords()
