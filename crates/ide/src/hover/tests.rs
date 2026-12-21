@@ -9447,6 +9447,44 @@ fn main() {
 }
 
 #[test]
+fn literal_inside_macro() {
+    check(
+        r#"
+macro_rules! id { ($($tt:tt)*) => { $($tt)* } }
+fn main() {
+    id!($01234);
+}
+"#,
+        expect![[r#"
+            *1234*
+            ```rust
+            i32
+            ```
+            ---
+
+            value of literal: ` 1234 (0x4D2|0b10011010010) `
+        "#]],
+    );
+    check(
+        r#"
+macro_rules! id { ($($tt:tt)*) => { $($tt)* } }
+fn main() {
+    id!("$0foo");
+}
+"#,
+        expect![[r#"
+            *"foo"*
+            ```rust
+            &'static str
+            ```
+            ---
+
+            value of literal: ` foo `
+        "#]],
+    );
+}
+
+#[test]
 fn notable_local() {
     check(
         r#"

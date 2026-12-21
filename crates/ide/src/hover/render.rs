@@ -853,7 +853,7 @@ pub(super) fn cfg_predicate(
 
 pub(super) fn literal(
     sema: &Semantics<'_, RootDatabase>,
-    token: SyntaxToken,
+    token: &SyntaxToken,
     display_target: DisplayTarget,
 ) -> Option<Markup> {
     let lit = token.parent().and_then(ast::Literal::cast)?;
