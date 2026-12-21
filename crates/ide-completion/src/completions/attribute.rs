@@ -338,7 +338,7 @@ const ATTRIBUTES: &[AttrCompletion] = &[
     attr(r#"crate_name = """#, Some("crate_name"), Some(r#"crate_name = "${0:crate_name}""#))
         .prefer_inner(),
     attr("deny(…)", Some("deny"), Some("deny(${0:lint})")),
-    attr(r#"deprecated"#, Some("deprecated"), Some(r#"deprecated"#)),
+    attr("deprecated", None, None),
     attr("derive(…)", Some("derive"), Some(r#"derive(${0:Debug})"#)),
     attr("do_not_recommend", Some("diagnostic::do_not_recommend"), None)
         .qualifiers(&["diagnostic"]),
@@ -362,7 +362,7 @@ const ATTRIBUTES: &[AttrCompletion] = &[
     attr("forbid(…)", Some("forbid"), Some("forbid(${0:lint})")),
     attr("global_allocator", None, None),
     attr(r#"ignore = "…""#, Some("ignore"), Some(r#"ignore = "${0:reason}""#)),
-    attr("inline", Some("inline"), Some("inline")),
+    attr("inline", None, None),
     attr("link", None, None),
     attr(r#"link_name = "…""#, Some("link_name"), Some(r#"link_name = "${0:symbol_name}""#)),
     attr(
@@ -372,7 +372,7 @@ const ATTRIBUTES: &[AttrCompletion] = &[
     ),
     attr("macro_export", None, None),
     attr("macro_use", None, None),
-    attr(r#"must_use"#, Some("must_use"), Some(r#"must_use"#)),
+    attr("must_use", None, None),
     attr("no_implicit_prelude", None, None).prefer_inner(),
     attr("no_link", None, None).prefer_inner(),
     attr("no_main", None, None).prefer_inner(),
@@ -391,7 +391,7 @@ const ATTRIBUTES: &[AttrCompletion] = &[
     )
     .prefer_inner(),
     attr("repr(…)", Some("repr"), Some("repr(${0:C})")),
-    attr("should_panic", Some("should_panic"), Some(r#"should_panic"#)),
+    attr("should_panic", None, None),
     attr(
         r#"target_feature(enable = "…")"#,
         Some("target_feature"),
