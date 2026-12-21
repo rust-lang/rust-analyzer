@@ -16,7 +16,7 @@ use crate::{
     AssistContext, AssistId, Assists,
     utils::{
         does_pat_match_variant, does_pat_variant_nested_or_literal, unwrap_trivial_block,
-        wrap_paren_in_guard_chain,
+        wrap_paren_in_guard_chain, wrap_paren_in_if,
     },
 };
 
@@ -307,6 +307,7 @@ pub(crate) fn replace_match_with_if_let(
                 } else {
                     condition
                 };
+                let condition = wrap_paren_in_if(condition, make);
 
                 let then_expr = then_expr.reset_indent();
                 let then_block = make_block_expr(then_expr);
@@ -2601,6 +2602,7 @@ fn main() {
 fn main() {
     match$0 Some(0) {
         Some(n) if n % 2 == 0 && n != 6 => (),
+        _ if x == Record {} => foo(),
         _ if cond => foo(),
         _ => code(),
     }
@@ -2610,6 +2612,8 @@ fn main() {
 fn main() {
     if let Some(n) = Some(0) && (n % 2 == 0 && n != 6) {
         ()
+    } else if (x == Record {}) {
+        foo()
     } else if cond {
         foo()
     } else {
