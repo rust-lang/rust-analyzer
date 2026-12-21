@@ -111,11 +111,16 @@ pub(crate) fn wrap_paren_in_guard_chain(guard: ast::Expr, make: &SyntaxFactory) 
 }
 
 fn needs_parens_in_guard_chain(make: &SyntaxFactory, guard: &ast::Expr) -> bool {
-    let ast::Expr::BinExpr(if_let_and_guard) = make.expr_bin_op(
-        make.expr_unit(),
-        ast::BinaryOp::LogicOp(ast::LogicOp::And),
-        make.expr_unit(),
-    ) else {
+    let fake_if = make.expr_if(
+        make.expr_bin_op(
+            make.expr_unit(),
+            ast::BinaryOp::LogicOp(ast::LogicOp::And),
+            make.expr_unit(),
+        ),
+        make.expr_empty_block(),
+        None,
+    );
+    let Some(ast::Expr::BinExpr(if_let_and_guard)) = fake_if.condition() else {
         stdx::never!("`SyntaxFactory::expr_bin_op` returns a `BinExpr`");
         return false;
     };
@@ -124,6 +129,15 @@ fn needs_parens_in_guard_chain(make: &SyntaxFactory, guard: &ast::Expr) -> bool 
         return false;
     };
     guard.needs_parens_in_place_of(if_let_and_guard.syntax(), fake_guard.syntax())
+}
+
+pub(crate) fn wrap_paren_in_if(cond: ast::Expr, make: &SyntaxFactory) -> ast::Expr {
+    if needs_parens_in_if(make, &cond) { make.expr_paren(cond).into() } else { cond }
+}
+
+fn needs_parens_in_if(make: &SyntaxFactory, cond: &ast::Expr) -> bool {
+    let fake_if = make.expr_if(make.expr_unit(), make.expr_empty_block(), None);
+    cond.needs_parens_in_place_of(fake_if.syntax(), fake_if.condition().unwrap().syntax())
 }
 
 fn needs_parens_in_bin_expr(make: &SyntaxFactory, expr: &ast::Expr, kind: ast::BinaryOp) -> bool {
