@@ -35,7 +35,9 @@ use lsp_types::{
     TypeDefinitionParams, TypeDefinitionRequest, Uri, VersionedTextDocumentIdentifier,
     WillRenameFilesRequest, WorkDoneProgressParams, WorkspaceSymbolRequest,
 };
-use rust_analyzer::lsp::ext::{OnEnterRequest, RunnablesParams, RunnablesRequest};
+use rust_analyzer::lsp::ext::{
+    OnEnterRequest, RunTestParams, RunTestRequest, RunnablesParams, RunnablesRequest,
+};
 use serde_json::json;
 use stdx::format_to_acc;
 
@@ -1734,4 +1736,31 @@ version = "0.0.0"
         "expected type mismatch diagnostic, got: {:?}",
         diagnostics.diagnostics,
     );
+}
+
+#[test]
+fn test_run_empty_handles() {
+    if skip_slow_tests() {
+        return;
+    }
+
+    let server = Project::with_fixture(
+        r#"
+//- /Cargo.toml
+[package]
+name = "foo"
+version = "0.0.0"
+
+//- /src/lib.rs
+pub fn example() {}
+"#,
+    )
+    .server()
+    .wait_until_workspace_is_loaded();
+
+    server.send_request::<RunTestRequest>(RunTestParams {
+        include: Some(vec!["missing_target::it_works".to_string()]),
+        exclude: None,
+    });
+    server.wait_until_test_run_ends();
 }
