@@ -356,6 +356,8 @@ pub enum DropGlue {
     /// For the compiler this is considered as a positive result, IDE distinguishes this from "yes".
     DependOnParams,
     HasDropGlue,
+    /// This is not `Result` because it's more convenient for us.
+    FailedToNormalize,
 }
 
 #[salsa::interned(debug, revisions = usize::MAX)]

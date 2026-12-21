@@ -46,6 +46,9 @@ fn has_drop_glue_impl<'db>(
 ) -> DropGlue {
     let mut ocx = ObligationCtxt::new(infcx);
     let ty = ocx.structurally_normalize_ty(&ObligationCause::dummy(), env, ty).unwrap_or(ty);
+    if ty.is_infer() {
+        return DropGlue::FailedToNormalize;
+    }
 
     if !visited.insert(ty) {
         // Recursive type.

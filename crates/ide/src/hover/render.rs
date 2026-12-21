@@ -740,6 +740,7 @@ pub(super) fn definition(
                 DropGlue::HasDropGlue => "needs Drop",
                 DropGlue::None => "no Drop",
                 DropGlue::DependOnParams => "type param may need Drop",
+                DropGlue::FailedToNormalize => return None,
             }
         };
 

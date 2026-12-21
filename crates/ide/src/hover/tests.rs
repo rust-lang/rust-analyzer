@@ -11408,6 +11408,40 @@ pub struct ManuallyDrop$0<T: ?Sized> {
 }
 
 #[test]
+fn drop_glue_normalization_overflow() {
+    check(
+        r#"
+trait Iterator {
+    type Item;
+}
+impl Iterator for () {
+    type Item = ();
+}
+
+struct Box<T>(T);
+
+impl<I: Iterator> Iterator for Box<I> {
+    type Item = I::Item;
+}
+
+type Box5<T> = Box<Box<Box<Box<Box<T>>>>>;
+type Answer$0 = <Box5<Box5<Box5<Box5<Box5<()>>>>> as Iterator>::Item;
+    "#,
+        expect![[r#"
+            *Answer*
+
+            ```rust
+            ra_test_fixture
+            ```
+
+            ```rust
+            type Answer = <Box5<Box5<Box5<Box5<Box5<()>>>>> as Iterator>::Item
+            ```
+        "#]],
+    );
+}
+
+#[test]
 fn projection_const() {
     // This uses two crates, which have *no* relation between them, to test another thing:
     // `render_const_scalar()` used to just use the last crate for the trait env, which will
