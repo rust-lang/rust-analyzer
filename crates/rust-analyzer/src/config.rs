@@ -1214,25 +1214,32 @@ impl Config {
 
         if let Some(change) = change.user_config_change {
             tracing::info!("updating config from user config toml: {:#}", change);
-            if let Ok(table) = toml::from_str(&change) {
-                let mut toml_errors = vec![];
-                validate_toml_table(
-                    GlobalWorkspaceLocalConfigInput::FIELDS,
-                    &table,
-                    &mut String::new(),
-                    &mut toml_errors,
-                );
-                config.user_config = Some((
-                    GlobalWorkspaceLocalConfigInput::from_toml(table, &mut toml_errors),
-                    ConfigErrors(
-                        toml_errors
-                            .into_iter()
-                            .map(|(a, b)| ConfigErrorInner::Toml { config_key: a, error: b })
-                            .map(Arc::new)
-                            .collect(),
-                    ),
-                ));
-                should_update = true;
+            match toml::from_str(&change) {
+                Ok(table) => {
+                    let mut toml_errors = vec![];
+                    validate_toml_table(
+                        GlobalWorkspaceLocalConfigInput::FIELDS,
+                        &table,
+                        &mut String::new(),
+                        &mut toml_errors,
+                    );
+                    config.user_config = Some((
+                        GlobalWorkspaceLocalConfigInput::from_toml(table, &mut toml_errors),
+                        ConfigErrors(
+                            toml_errors
+                                .into_iter()
+                                .map(|(a, b)| ConfigErrorInner::Toml { config_key: a, error: b })
+                                .map(Arc::new)
+                                .collect(),
+                        ),
+                    ));
+                    should_update = true;
+                }
+                Err(e) => {
+                    config.validation_errors.0.push(
+                        ConfigErrorInner::ParseError { reason: e.message().to_owned() }.into(),
+                    );
+                }
             }
         }
 
@@ -4526,6 +4533,32 @@ mod tests {
         assert!(
             config.snippets.iter().all(|s| s.postfix_triggers.iter().all(|t| &**t != "foo")),
             "invalid snippet should not have been registered"
+        );
+    }
+
+    #[test]
+    fn user_config_syntax_error_is_reported() {
+        let mut config =
+            Config::new(AbsPathBuf::assert(project_root()), Default::default(), vec![], None);
+
+        let mut change = ConfigChange::default();
+        change.change_user_config(Some("assist.emitMustUse = true".into()));
+        let errors;
+        (config, errors, _) = config.apply_change(change);
+        assert!(errors.is_empty(), "{errors}");
+        assert!(config.assist(None).assist_emit_must_use);
+
+        let mut change = ConfigChange::default();
+        change.change_user_config(Some("assist.emitMustUse =".into()));
+        let (config, errors, should_update) = config.apply_change(change);
+        assert!(
+            matches!(&*errors.0, [e] if matches!(**e, ConfigErrorInner::ParseError { .. })),
+            "expected a single parse error, got {errors:?}"
+        );
+        assert!(!should_update);
+        assert!(
+            config.assist(None).assist_emit_must_use,
+            "the last valid user config should be kept"
         );
     }
 }
