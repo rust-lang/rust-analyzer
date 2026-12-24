@@ -598,6 +598,22 @@ struct Foo {}
     }
 
     #[test]
+    fn macro_expand_derive_in_cfg_attr() {
+        check(
+            r#"
+//- proc_macros: derive_identity
+//- minicore: derive
+
+#[cfg_attr(true, derive(proc_macros::DeriveIde$0ntity))]
+struct Foo {}
+"#,
+            expect![[r#"
+                proc_macros::DeriveIdentity
+                struct Foo {}"#]],
+        );
+    }
+
+    #[test]
     fn macro_expand_derive2() {
         check(
             r#"
