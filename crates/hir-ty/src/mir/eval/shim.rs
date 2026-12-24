@@ -803,7 +803,7 @@ impl<'a, 'db> Evaluator<'a, 'db> {
                 let result = match self.db.has_drop_glue(ty, self.infcx.typing_env(self.param_env.param_env)) {
                     DropGlue::HasDropGlue => true,
                     DropGlue::None => false,
-                    DropGlue::DependOnParams => {
+                    DropGlue::DependOnParams | DropGlue::FailedToNormalize => {
                         never!("should be fully monomorphized now");
                         true
                     }

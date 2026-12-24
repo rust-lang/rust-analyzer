@@ -133,6 +133,8 @@ jobs:
         run: cargo codegen --check
 
       - name: Run tests
+        env:
+          RUST_MIN_STACK: 4194304
         run: cargo nextest run --no-fail-fast --hide-progress-bar
 
       - name: Install cargo-machete
