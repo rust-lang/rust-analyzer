@@ -80,10 +80,7 @@ pub const BAZ: u32 = 0;
                 TargetKind::Lib { is_proc_macro: false },
                 Arc::new(
                     // FIXME: This is less than ideal
-                    TryFrom::try_from(
-                        &*std::env::current_dir().unwrap().as_path().to_string_lossy(),
-                    )
-                    .unwrap(),
+                    std::env::current_dir().unwrap().as_path().to_string_lossy().parse().unwrap(),
                 ),
                 Arc::new(CrateWorkspaceData { target: Err("".into()), toolchain: None }),
             )

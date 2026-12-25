@@ -6,6 +6,7 @@ use std::{
     ffi::OsStr,
     fmt, ops,
     path::{Path, PathBuf},
+    str::FromStr,
 };
 
 pub use camino::{Utf8Component, Utf8Components, Utf8Path, Utf8PathBuf, Utf8Prefix};
@@ -73,9 +74,9 @@ impl TryFrom<Utf8PathBuf> for AbsPathBuf {
     }
 }
 
-impl TryFrom<&str> for AbsPathBuf {
-    type Error = Utf8PathBuf;
-    fn try_from(path: &str) -> Result<AbsPathBuf, Utf8PathBuf> {
+impl FromStr for AbsPathBuf {
+    type Err = Utf8PathBuf;
+    fn from_str(path: &str) -> Result<AbsPathBuf, Utf8PathBuf> {
         AbsPathBuf::try_from(Utf8PathBuf::from(path))
     }
 }
@@ -361,9 +362,9 @@ impl TryFrom<Utf8PathBuf> for RelPathBuf {
     }
 }
 
-impl TryFrom<&str> for RelPathBuf {
-    type Error = Utf8PathBuf;
-    fn try_from(path: &str) -> Result<RelPathBuf, Utf8PathBuf> {
+impl FromStr for RelPathBuf {
+    type Err = Utf8PathBuf;
+    fn from_str(path: &str) -> Result<RelPathBuf, Utf8PathBuf> {
         RelPathBuf::try_from(Utf8PathBuf::from(path))
     }
 }

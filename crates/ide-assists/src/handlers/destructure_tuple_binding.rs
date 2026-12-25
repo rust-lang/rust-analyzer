@@ -256,7 +256,6 @@ fn edit_tuple_usages(
     let edits = data
         .usages
         .as_ref()?
-        .as_slice()
         .iter()
         .filter(|r| seen.insert(r.range))
         .filter_map(|r| edit_tuple_usage(ctx, make, r, data, in_sub_pattern))

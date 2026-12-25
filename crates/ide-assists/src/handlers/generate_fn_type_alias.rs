@@ -46,7 +46,7 @@ pub(crate) fn generate_fn_type_alias(acc: &mut Assists, ctx: &AssistContext<'_, 
     // This is where we'll insert the type alias, since type aliases in `impl`s or `trait`s are not supported
     let insertion_node = assoc_owner
         .as_ref()
-        .map_or_else(|| func, |impl_| impl_.as_ref().either(AstNode::syntax, AstNode::syntax));
+        .map_or(func, |impl_| impl_.as_ref().either(AstNode::syntax, AstNode::syntax));
 
     for style in ParamStyle::ALL {
         acc.add_group(

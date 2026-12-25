@@ -5,7 +5,7 @@
 //! is typically installed with `rustup component add rust-src` command.
 
 use core::fmt;
-use std::{env, fs, ops::Not, path::Path, process::Command};
+use std::{env, fs, ops::Not, path::Path, process::Command, str::FromStr};
 
 use anyhow::{Result, format_err};
 use base_db::Env;
@@ -449,7 +449,7 @@ fn discover_sysroot_dir(
 
 fn discover_rust_lib_src_dir(sysroot_path: &AbsPathBuf) -> Option<AbsPathBuf> {
     if let Ok(path) = env::var("RUST_SRC_PATH") {
-        if let Ok(path) = AbsPathBuf::try_from(path.as_str()) {
+        if let Ok(path) = AbsPathBuf::from_str(path.as_str()) {
             let core = path.join("core");
             if fs::metadata(&core).is_ok() {
                 tracing::debug!("Discovered sysroot by RUST_SRC_PATH: {path}");

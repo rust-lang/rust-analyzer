@@ -255,8 +255,11 @@ mod windows_paths {
 
     #[cfg(test)]
     fn vfs(str: &str) -> super::VfsPath {
+        use std::str::FromStr;
+
         use super::{AbsPathBuf, VfsPath};
-        VfsPath::from(AbsPathBuf::try_from(str).unwrap())
+
+        VfsPath::from(AbsPathBuf::from_str(str).unwrap())
     }
 }
 
