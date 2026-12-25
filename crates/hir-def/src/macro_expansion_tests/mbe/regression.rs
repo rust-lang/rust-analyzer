@@ -1205,3 +1205,28 @@ fn foo() {
 "#]],
     );
 }
+
+#[test]
+fn regression_20480() {
+    check(
+        r#"
+macro_rules! m {
+    ( $( Foo $( $t:ty )? ),+ ) => {
+        $( $( impl Tr for $t {} )+ )?
+    };
+}
+
+m! { Foo A, Foo B }
+"#,
+        expect![[r#"
+macro_rules! m {
+    ( $( Foo $( $t:ty )? ),+ ) => {
+        $( $( impl Tr for $t {} )+ )?
+    };
+}
+
+impl Tr for A {}
+impl Tr for B {}
+"#]],
+    );
+}
