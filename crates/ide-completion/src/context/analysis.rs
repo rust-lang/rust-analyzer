@@ -1832,39 +1832,36 @@ fn pattern_context_for(
                         return (PatternRefutability::Irrefutable, has_type_ascription)
                     },
                     ast::MatchArm(match_arm) => {
-                       let missing_variants_opt = match_arm
-                            .syntax()
-                            .parent()
-                            .and_then(ast::MatchArmList::cast)
-                            .and_then(|match_arm_list| {
-                                match_arm_list
-                                .syntax()
+                        let match_arm_list = match_arm.syntax().parent().and_then(ast::MatchArmList::cast);
+                        let match_arm_list = find_opt_node_in_file_compensated(sema, original_file, match_arm_list);
+                        let missing_variants_opt = match_arm_list.and_then(|match_arm_list| {
+                            let variants = match_arm_list.syntax()
                                 .parent()
                                 .and_then(ast::MatchExpr::cast)
-                                .and_then(|match_expr| {
-                                    let expr_opt = find_opt_node_in_file(original_file, match_expr.expr());
-
-                                    expr_opt.and_then(|expr| {
-                                        sema.type_of_expr(&expr)?
+                                .and_then(|match_expr| match_expr.expr())
+                                .and_then(|expr| {
+                                    sema.type_of_expr(&expr)?
                                         .adjusted()
                                         .autoderef(sema.db)
                                         .find_map(|ty| match ty.as_adt() {
                                             Some(hir::Adt::Enum(e)) => Some(e),
                                             _ => None,
-                                        }).map(|enum_| enum_.variants(sema.db))
-                                    })
-                                }).map(|variants| variants.iter().filter_map(|variant| {
-                                        let variant_name = variant.name(sema.db);
+                                        })
+                                        .map(|enum_| enum_.variants(sema.db))
+                                });
 
-                                        let variant_already_present = match_arm_list.arms().any(|arm| {
-                                            arm.pat().and_then(|pat| {
-                                                let pat_already_present = pat.syntax().to_string().contains(variant_name.as_str());
-                                                pat_already_present.then_some(pat_already_present)
-                                            }).is_some()
-                                        });
+                            variants.map(|variants| variants.iter().filter_map(|variant| {
+                                let variant_name = variant.name(sema.db);
 
-                                        (!variant_already_present).then_some(*variant)
-                                    }).collect::<Vec<EnumVariant>>())
+                                let variant_already_present = match_arm_list.arms().any(|arm| {
+                                    arm.pat().and_then(|pat| {
+                                        let pat_already_present = pat.syntax().to_string().contains(variant_name.as_str());
+                                        pat_already_present.then_some(pat_already_present)
+                                    }).is_some()
+                                });
+
+                                (!variant_already_present).then_some(*variant)
+                            }).collect::<Vec<EnumVariant>>())
                         });
 
                         if let Some(missing_variants_) = missing_variants_opt {
