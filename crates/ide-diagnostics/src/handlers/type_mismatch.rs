@@ -97,6 +97,7 @@ fn fixes(ctx: &DiagnosticsContext<'_, '_>, d: &hir::TypeMismatch<'_>) -> Option<
     if let Some(expr_ptr) = d.expr_or_pat.value.cast::<ast::Expr>() {
         let expr_ptr = &InFile { file_id: d.expr_or_pat.file_id, value: expr_ptr };
         add_or_fix_reference(ctx, d, expr_ptr, &mut fixes);
+        add_dereference(ctx, d, expr_ptr, &mut fixes);
         add_missing_ok_or_some(ctx, d, expr_ptr, &mut fixes);
         remove_unnecessary_wrapper(ctx, d, expr_ptr, &mut fixes);
         remove_semicolon(ctx, d, expr_ptr, &mut fixes);
@@ -170,6 +171,27 @@ fn add_or_fix_reference(
     let edit = insert_prefix(&expr, range.range, &ampersands);
     let source_change = SourceChange::from_text_edit(range.file_id, edit);
     acc.push(fix("add_reference_here", "Add reference here", source_change, range.range));
+    Some(())
+}
+
+fn add_dereference(
+    ctx: &DiagnosticsContext<'_, '_>,
+    d: &hir::TypeMismatch<'_>,
+    expr_ptr: &InFile<AstPtr<ast::Expr>>,
+    acc: &mut Vec<Assist>,
+) -> Option<()> {
+    let removed_reference = d.actual.as_reference_inner()?;
+    if !removed_reference.could_coerce_to(ctx.db(), &d.expected)
+        || !removed_reference.is_copy(ctx.db())
+    {
+        return None;
+    }
+
+    let range = ctx.sema.diagnostics_display_range((*expr_ptr).map(|it| it.into()));
+
+    let edit = insert_prefix(&expr_ptr.to_node(ctx.db()), range.range, "*");
+    let source_change = SourceChange::from_text_edit(range.file_id, edit);
+    acc.push(fix("add_deref_here", "Add deref here", source_change, range.range));
     Some(())
 }
 
@@ -713,6 +735,34 @@ fn test(arg: &mut i32) {
             r#"
 fn test(arg: &mut i32) {
     *arg = 2;
+}
+            "#,
+        );
+    }
+
+    #[test]
+    fn add_deref_in_copy_types() {
+        check_diagnostics(
+            r#"
+//- minicore: copy
+struct Foo;
+fn test1(arg: &i32) -> i32 { arg }
+                           //^^^ 💡 error: expected i32, found &i32
+fn test2(arg: &Foo) -> Foo { arg }
+                           //^^^ error: expected Foo, found &Foo
+"#,
+        );
+
+        check_fix(
+            r#"
+//- minicore: copy
+fn test(arg: &i32) -> i32 {
+    arg$0
+}
+            "#,
+            r#"
+fn test(arg: &i32) -> i32 {
+    *arg
 }
             "#,
         );
