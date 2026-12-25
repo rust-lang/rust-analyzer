@@ -3,7 +3,7 @@ use std::{iter::once, mem};
 use hir::Semantics;
 use ide_db::syntax_helpers::tree_diff::diff;
 use ide_db::text_edit::{TextEdit, TextEditBuilder};
-use ide_db::{FileRange, RootDatabase, helpers::pick_best_token};
+use ide_db::{FileRange, RootDatabase, helpers::pick_best_token, source_change::SnippetEdit};
 use itertools::Itertools;
 use syntax::{AstNode, SyntaxElement, SyntaxKind, SyntaxNode, TextRange, ast, match_ast};
 
@@ -156,8 +156,10 @@ fn replace_nodes<'a>(
     let first_with_cursor = match cursor_offset {
         Some(offset) => {
             let mut item_text = first.text().to_string();
-            item_text.insert_str(offset.into(), "$0");
-            item_text
+            let mut after_cursor = item_text.split_off(offset.into());
+            SnippetEdit::escape_snippet_bits(&mut item_text);
+            SnippetEdit::escape_snippet_bits(&mut after_cursor);
+            format!("{item_text}$0{after_cursor}")
         }
         None => first.text().to_string(),
     };
@@ -883,6 +885,52 @@ fn main() {}
                 fn main() {}
             "#]],
             Direction::Up,
+        );
+    }
+
+    #[test]
+    fn test_escapes_snippet_bits_in_moved_item() {
+        check(
+            r#"
+macro_rules! test {
+    ($x:tt) => { $x };
+}
+
+$0$0macro_rules! test2 {
+    ($x:tt) => { $x };
+}
+"#,
+            expect![[r#"
+                $0macro_rules! test2 {
+                    (\$x:tt) => { \$x };
+                }
+
+                macro_rules! test {
+                    ($x:tt) => { $x };
+                }
+            "#]],
+            Direction::Up,
+        );
+        check(
+            r#"
+$0$0macro_rules! test {
+    ($x:tt) => { $x };
+}
+
+macro_rules! test2 {
+    ($x:tt) => { $x };
+}
+"#,
+            expect![[r#"
+                macro_rules! test2 {
+                    ($x:tt) => { $x };
+                }
+
+                $0macro_rules! test {
+                    (\$x:tt) => { \$x };
+                }
+            "#]],
+            Direction::Down,
         );
     }
 
