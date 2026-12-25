@@ -17,7 +17,7 @@ use rustc_type_ir::{
 use stdx::impl_from;
 
 use crate::{
-    ImplTraitId,
+    ImplTraitId, Representability,
     db::{HirDatabase, InternedOpaqueTyId},
     next_solver::{
         BoundConst, Clauses, FxIndexMap, ParamEnv, PlaceholderConst, PlaceholderRegion,
@@ -27,7 +27,6 @@ use crate::{
             traits::{Obligation, ObligationCause, PredicateObligation},
         },
     },
-    representability::Representability,
 };
 
 use super::{
@@ -428,9 +427,7 @@ pub fn sizedness_constraint_for_ty<'db>(
             .and_then(|ty| sizedness_constraint_for_ty(interner, sizedness, ty)),
 
         Adt(adt, args) => {
-            if crate::representability::representability(interner.db, adt.def_id())
-                == Representability::Infinite
-            {
+            if interner.db.representability(adt.def_id()) == Representability::Infinite {
                 return None;
             }
 
