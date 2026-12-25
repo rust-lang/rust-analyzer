@@ -1,6 +1,9 @@
 //! SCIP generator
 
-use std::{path::PathBuf, time::Instant};
+use std::{
+    path::{Component, Path, PathBuf},
+    time::Instant,
+};
 
 use ide::{
     AnalysisHost, LineCol, Moniker, MonikerDescriptorKind, MonikerIdentifier, MonikerResult,
@@ -48,10 +51,16 @@ impl flags::Scip {
             // FIXME @alibektas : What happens to errors without logging?
             error!(?error_sink, "Config Error(s)");
         }
+        let include_paths: Vec<_> = self
+            .include_path
+            .iter()
+            .map(|path| parse_include_path(path))
+            .collect::<Result<_, _>>()?;
+
         let load_cargo_config = LoadCargoConfig {
             load_out_dirs_from_check: true,
             with_proc_macro_server: ProcMacroServerChoice::Sysroot,
-            prefill_caches: true,
+            prefill_caches: include_paths.is_empty(),
             num_worker_threads: self.num_threads.unwrap_or_else(num_cpus::get_physical),
             proc_macro_processes: config.proc_macro_num_processes(),
         };
@@ -72,7 +81,12 @@ impl flags::Scip {
             VendoredLibrariesConfig::Included { workspace_root: &root.clone().into() }
         };
 
-        let si = StaticIndex::compute(&analysis, vendored_libs_config, false);
+        let si = StaticIndex::compute_selected(&analysis, vendored_libs_config, false, |file_id| {
+            include_paths.is_empty()
+                || get_relative_filepath(&vfs, &root, file_id).is_some_and(|path| {
+                    include_paths.iter().any(|prefix| Path::new(&path).starts_with(prefix))
+                })
+        });
 
         let metadata = scip_types::Metadata {
             version: scip_types::ProtocolVersion::UnspecifiedProtocolVersion.into(),
@@ -335,6 +349,18 @@ fn compute_symbol_info(
     }
 }
 
+fn parse_include_path(path: &Path) -> anyhow::Result<&Path> {
+    anyhow::ensure!(
+        !path.as_os_str().is_empty()
+            && path
+                .components()
+                .all(|component| { matches!(component, Component::Normal(_) | Component::CurDir) }),
+        "--include-path must be a nonempty workspace-relative path without '..': {}",
+        path.display(),
+    );
+    Ok(path.strip_prefix(".").unwrap_or(path))
+}
+
 fn get_relative_filepath(
     vfs: &vfs::Vfs,
     rootpath: &vfs::AbsPathBuf,
@@ -518,6 +544,18 @@ mod test {
     use ide::{FilePosition, TextSize};
     use test_fixture::ChangeFixture;
     use vfs::VfsPath;
+
+    #[test]
+    fn include_paths_match_workspace_relative_components() {
+        let path = Path::new("src/lib.rs");
+        for prefix in [".", "./src", "src/lib.rs"] {
+            assert!(path.starts_with(super::parse_include_path(Path::new(prefix)).unwrap()));
+        }
+        assert!(!path.starts_with(super::parse_include_path(Path::new("sr")).unwrap()));
+        for invalid in ["", "/src", "src/../other"] {
+            assert!(super::parse_include_path(Path::new(invalid)).is_err());
+        }
+    }
 
     fn position(#[rust_analyzer::rust_fixture] ra_fixture: &str) -> (AnalysisHost, FilePosition) {
         let mut host = AnalysisHost::default();

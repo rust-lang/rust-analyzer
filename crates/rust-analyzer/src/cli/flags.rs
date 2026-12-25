@@ -186,6 +186,10 @@ xflags::xflags! {
         cmd scip {
             required path: PathBuf
 
+            /// Index documents under this workspace-relative file or directory.
+            /// May be repeated. Symbol resolution still uses the full workspace.
+            repeated --include-path include_path: PathBuf
+
             /// The output path where the SCIP file will be written to. Defaults to `index.scip`.
             optional --output path: PathBuf
 
@@ -342,6 +346,7 @@ pub struct Lsif {
 pub struct Scip {
     pub path: PathBuf,
 
+    pub include_path: Vec<PathBuf>,
     pub output: Option<PathBuf>,
     pub config_path: Option<PathBuf>,
     pub exclude_vendored_libraries: bool,
