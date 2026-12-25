@@ -2143,9 +2143,9 @@ checksum = "f8dcc9c7d52a811697d2151c701e0d08956f92b0e24136cf4cf27b57a6a0d9bf"
 
 [[package]]
 name = "ra-ap-rustc_abi"
-version = "0.170.1"
+version = "0.171.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f87ed20df0708797271d87b4a8f37ccaa68afd250383a99eacefb88ae7082e2f"
+checksum = "b74a471dc183712fdcd24aa2471926e68adac77c13470da5e622ac263ce31cb3"
 dependencies = [
  "bitflags",
  "ra-ap-rustc_hashes",
@@ -2155,33 +2155,33 @@ dependencies = [
 
 [[package]]
 name = "ra-ap-rustc_ast_ir"
-version = "0.170.1"
+version = "0.171.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "908d3a428b96a1a27819765ca571b7fb815259b8bc16e6069f12f8211c94cd5b"
+checksum = "bc288bf6426a5732f37ae5352130d23ddd85ce17da8fd497795a9f2158cc2eaa"
 
 [[package]]
 name = "ra-ap-rustc_hashes"
-version = "0.170.1"
+version = "0.171.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d8d7d022001fd33f057f804f73ce66a3f931abf45fa19aa7c13f3e675e7b92c"
+checksum = "894429ed823c239dc9a186990af516c94be3f152c815914c0f2293131f4afa64"
 dependencies = [
  "rustc-stable-hash",
 ]
 
 [[package]]
 name = "ra-ap-rustc_index"
-version = "0.170.1"
+version = "0.171.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bcde028eff7f33c4e4299048b237e08f514d64d4887414e5d2889e13d344259d"
+checksum = "f131f7e17fa65bea6987bcd31db143a8ea390fcfb307bb3c69e5ef38669a02b6"
 dependencies = [
  "ra-ap-rustc_index_macros",
 ]
 
 [[package]]
 name = "ra-ap-rustc_index_macros"
-version = "0.170.1"
+version = "0.171.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5875e21675ffb1b48af1601e83ba1e1ba53491b0a523dd5332c55af1713c8567"
+checksum = "8f3334e1464a1623352450ae39d7e16f095309d0aa012b9ce58346330e72eb02"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2201,9 +2201,9 @@ dependencies = [
 
 [[package]]
 name = "ra-ap-rustc_next_trait_solver"
-version = "0.170.1"
+version = "0.171.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "52032cd7df56c447f0f37d3c6dacc889464094fe06f799b791913274b7b09ce9"
+checksum = "50b65b7dc8965c614064a5126683a5b11be2ad910ed6b16a5fedef25bef90065"
 dependencies = [
  "derive-where",
  "ra-ap-rustc_index",
@@ -2224,9 +2224,9 @@ dependencies = [
 
 [[package]]
 name = "ra-ap-rustc_pattern_analysis"
-version = "0.170.1"
+version = "0.171.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2485d6e6ea45310292b1c503f0a5b939b18d77ff11f90968d00ba2cc859c51b8"
+checksum = "d5c4b3825524a2e239ff5220837370cce55eed75c772411fc6de47c3527fcce0"
 dependencies = [
  "ra-ap-rustc_index",
  "rustc-hash 2.1.2",
@@ -2237,9 +2237,9 @@ dependencies = [
 
 [[package]]
 name = "ra-ap-rustc_type_ir"
-version = "0.170.1"
+version = "0.171.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6912ab32b9f56e688f8ad9df4b50df072450a74b84e580db1dfa6ba845a13a13"
+checksum = "f5aa1c5d367cd287105a0c3d44ef9e39b93ac207b7c0282084230bc8a5c140e1"
 dependencies = [
  "arrayvec",
  "bitflags",
@@ -2258,10 +2258,11 @@ dependencies = [
 
 [[package]]
 name = "ra-ap-rustc_type_ir_macros"
-version = "0.170.1"
+version = "0.171.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5d92faa1c18dc7d98cd7426171b19b2214cfd1af1cbcd04f739057ec5720dbad"
+checksum = "e8bfdb8a0df150801134215b8951be8d444c9ba409e412c646067a58fe6c01cb"
 dependencies = [
+ "indexmap",
  "proc-macro2",
  "quote",
  "syn 2.0.117",
