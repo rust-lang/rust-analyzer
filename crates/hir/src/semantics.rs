@@ -1392,9 +1392,11 @@ impl<'db> SemanticsImpl<'db> {
                     }
                     // Then check for token trees, that means we are either in a function-like macro or
                     // secondary attribute inputs
+                    // Derives are keyed by their own `Meta`, not by the `cfg_attr` wrapping them
                     let tt = token
                         .parent_ancestors()
                         .map_while(Either::<ast::TokenTree, ast::Meta>::cast)
+                        .filter(|it| !matches!(it, Either::Right(ast::Meta::CfgAttrMeta(_))))
                         .last()?;
 
                     match tt {

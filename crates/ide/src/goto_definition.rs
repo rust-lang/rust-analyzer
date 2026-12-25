@@ -2637,6 +2637,16 @@ struct Foo;
         check(
             r#"
 //- minicore:derive
+#[rustc_builtin_macro]
+pub macro Copy {}
+       // ^^^^
+#[cfg_attr(true, derive(Copy$0))]
+struct Foo;
+            "#,
+        );
+        check(
+            r#"
+//- minicore:derive
 mod foo {
     #[rustc_builtin_macro]
     pub macro Copy {}
