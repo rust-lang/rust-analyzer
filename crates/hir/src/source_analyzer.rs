@@ -63,8 +63,8 @@ use syntax::{
 };
 
 use crate::{
-    Adt, AnyFunctionId, AssocItem, BindingMode, BuiltinAttr, BuiltinType, Callable, Const,
-    DeriveHelper, EnumVariant, Field, Function, GenericSubstitution, Local, Macro, ModuleDef,
+    Adt, AssocItem, BindingMode, BuiltinAttr, BuiltinType, Callable, Const, DeriveHelper,
+    EnumVariant, Field, Function, GenericSubstitution, Local, Macro, ModuleDef,
     PredicateEvaluationResult, SemanticsImpl, Static, Struct, ToolModule, Trait, TupleField, Type,
     TypeAlias, TypeOwnerId,
     db::HirDatabase,
@@ -644,12 +644,7 @@ impl<'db> SourceAnalyzer<'db> {
     ) -> Option<Callable<'db>> {
         let expr_id = self.expr_id(call.clone().into())?.as_expr()?;
         let (func, args) = self.infer()?.method_resolution(expr_id)?;
-        let interner = DbInterner::new_no_crate(db);
-        let ty = db.value_ty(func.into())?.instantiate(interner, args).skip_norm_wip();
-        let ty = self.ty(ty);
-        let mut res = ty.as_callable(db)?;
-        res.is_bound_method = true;
-        Some(res)
+        Callable::new_bound_method(db, self.type_owner, func, args)
     }
 
     pub(crate) fn resolve_method_call(
@@ -1728,12 +1723,7 @@ impl<'db> SourceAnalyzer<'db> {
         };
         let env = self.param_and(db.trait_environment(owner));
         let (func, args) = db.lookup_impl_method(env, func, substs);
-        match func {
-            Either::Left(func) => (func.into(), args),
-            Either::Right((impl_, method)) => {
-                (Function { id: AnyFunctionId::BuiltinDeriveImplMethod { method, impl_ } }, args)
-            }
-        }
+        (func.either_into(), args)
     }
 
     fn resolve_impl_const_or_trait_def_with_subst(
