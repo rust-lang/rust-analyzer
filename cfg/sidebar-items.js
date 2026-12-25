@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"mod":["cfg_expr","dnf"],"struct":["CfgDiff","CfgOptions","HashableCfgOptions","InactiveReason"]};

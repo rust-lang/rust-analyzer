@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"constant":["DEFAULT_STACK_SIZE"],"fn":["spawn"],"mod":["intent","pool"],"struct":["Builder","JoinHandle"]};

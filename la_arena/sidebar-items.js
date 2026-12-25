@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"mod":["map"],"struct":["Arena","Idx","IdxRange","IntoIter","RawIdx"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"fn":["completions","resolve_completion_edits"],"mod":["completions","config","context","item","render","snippet"],"struct":["CompletionFieldsToResolve"]};
