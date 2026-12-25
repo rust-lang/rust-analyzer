@@ -68,6 +68,30 @@ fn scip_enclosing_range_is_only_on_definitions() {
     assert!(reference_enclosing_range.is_empty(), "{reference_enclosing_range:?}");
 }
 
+#[test]
+fn analysis_stats_parallel_single_body() {
+    if skip_slow_tests() {
+        return;
+    }
+
+    let dir = TestDir::new();
+    let root = dir.path();
+    std::fs::write(
+        root.join("rust-project.json"),
+        r#"{"crates":[{"display_name":"test","root_module":"lib.rs","edition":"2021","deps":[]}]}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("lib.rs"), "fn main() {}\n").unwrap();
+
+    let output = toolchain::command(env!("CARGO_BIN_EXE_rust-analyzer"), root, &Default::default())
+        .args(["analysis-stats", "--parallel", "--no-sysroot", "."])
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stderr.contains("Parallel Inference:"), "{stderr}");
+}
+
 // If you choose to change the test fixture here, please inform the ferrocene/needy maintainers by
 // opening an issue at https://github.com/ferrocene/needy as the tool relies on specific token
 // mapping behavior.
