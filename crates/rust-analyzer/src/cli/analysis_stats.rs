@@ -804,7 +804,9 @@ impl flags::AnalysisStats {
             bodies
                 .par_iter()
                 .map_with(db.clone(), |snap, &body| {
-                    hir::attach_db(snap, || {
+                    // Rayon may run a single-element iterator on the calling thread,
+                    // which already has `db` attached from `AnalysisStats::run`.
+                    hir::attach_db_allow_change(snap, || {
                         InferenceResult::of(snap, body);
                     });
                 })
