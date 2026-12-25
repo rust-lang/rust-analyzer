@@ -354,3 +354,37 @@ fn upmap_from_ra_fixture(mut s: synstructure::Structure<'_>) -> proc_macro2::Tok
 pub fn extension(attr: TokenStream, input: TokenStream) -> TokenStream {
     extension::extension(attr, input)
 }
+
+#[proc_macro]
+pub fn to_byte_str(tokens: TokenStream) -> TokenStream {
+    let tokens = proc_macro2::TokenStream::from(tokens);
+    let mut text = String::new();
+    extract_strings(tokens, &mut text);
+    TokenStream::from_iter([proc_macro::TokenTree::Literal(proc_macro::Literal::byte_string(
+        text.as_bytes(),
+    ))])
+}
+
+fn extract_strings(tokens: proc_macro2::TokenStream, result: &mut String) {
+    for token in tokens {
+        let token_text = match token {
+            proc_macro2::TokenTree::Ident(ident) => ident.to_string(),
+            proc_macro2::TokenTree::Literal(literal) => {
+                let literal = syn::Lit::new(literal);
+                match literal {
+                    syn::Lit::Str(literal) => literal.value(),
+                    syn::Lit::Int(literal) => literal.base10_digits().to_owned(),
+                    _ => panic!("invalid literal `{literal:?}`, expected a string"),
+                }
+            }
+            proc_macro2::TokenTree::Group(group)
+                if group.delimiter() == proc_macro2::Delimiter::None =>
+            {
+                extract_strings(group.stream(), result);
+                continue;
+            }
+            _ => panic!("invalid token `{token:?}`, expected a string or an identifier"),
+        };
+        result.push_str(&token_text);
+    }
+}
