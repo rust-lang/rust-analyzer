@@ -318,7 +318,7 @@ pub(crate) fn render_expr<'db>(
     let source_range = match ctx.original_token.parent() {
         Some(node) => match node.ancestors().find_map(ast::Path::cast) {
             Some(path) => path.syntax().text_range(),
-            None => node.text_range(),
+            None => ctx.source_range(),
         },
         None => ctx.source_range(),
     };

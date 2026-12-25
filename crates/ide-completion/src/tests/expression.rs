@@ -4468,3 +4468,30 @@ impl A {
         "#]],
     );
 }
+
+#[test]
+fn term_search_before_ident() {
+    check_edit(
+        "a.as_slice()",
+        r#"
+struct Vec<T>(T);
+impl<T> Vec<T> {
+    fn as_slice(&self) -> &[T] { loop {} }
+}
+fn main() {
+    let a: Vec<i32> = Vec(0);
+    let b: &[i32] = $0a;
+}
+"#,
+        r#"
+struct Vec<T>(T);
+impl<T> Vec<T> {
+    fn as_slice(&self) -> &[T] { loop {} }
+}
+fn main() {
+    let a: Vec<i32> = Vec(0);
+    let b: &[i32] = a.as_slice()$0a;
+}
+"#,
+    );
+}
