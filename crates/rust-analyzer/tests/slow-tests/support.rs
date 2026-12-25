@@ -418,6 +418,14 @@ impl Server {
         .unwrap_or_else(|Timeout| panic!("timeout while waiting for ws to load"));
         self
     }
+
+    pub(crate) fn wait_until_test_run_ends(&self) {
+        self.wait_for_message_cond(1, &|msg: &Message| {
+            matches!(msg, Message::Notification(n) if n.method == "experimental/endRunTest")
+        })
+        .unwrap_or_else(|Timeout| panic!("timeout while waiting for test run to end"));
+    }
+
     pub(crate) fn wait_for_diagnostics(&self) -> PublishDiagnosticsParams {
         for msg in self.messages.borrow().iter() {
             if let Message::Notification(n) = msg
