@@ -3,7 +3,7 @@
 //! Of particular interest is the `feature_flags` hash map: while other fields
 //! configure the server itself, feature flags are passed into analysis, and
 //! tweak things like automatic insertion of `()` in completions.
-use std::{env, fmt, iter, ops::Not, sync::OnceLock};
+use std::{env, fmt, iter, ops::Not, str::FromStr, sync::OnceLock};
 
 use cfg::{CfgAtom, CfgDiff};
 use hir::Symbol;
@@ -2439,7 +2439,7 @@ impl Config {
             .vfs_extraIncludes(source_root)
             .iter()
             .map(String::as_str)
-            .map(AbsPathBuf::try_from)
+            .map(AbsPathBuf::from_str)
             .filter_map(Result::ok)
             .collect();
 
@@ -3043,8 +3043,7 @@ where
 {
     let path = String::deserialize(de)?;
 
-    AbsPathBuf::try_from(path.as_ref())
-        .map_err(|err| serde::de::Error::custom(format!("invalid path name: {err:?}")))
+    path.parse().map_err(|err| serde::de::Error::custom(format!("invalid path name: {err:?}")))
 }
 
 fn serialize_abs_pathbuf<S>(path: &AbsPathBuf, se: S) -> Result<S::Ok, S::Error>

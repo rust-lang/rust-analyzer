@@ -178,7 +178,7 @@ pub(super) fn doc_comment(
             Some(krate) => krate.base().data(sema.db).proc_macro_cwd.clone(),
             None => {
                 // Arbitrarily pick /, since from_single_file treats this file as /main.rs anyway.
-                Arc::new(ide_db::base_db::AbsPathBuf::try_from("/").unwrap())
+                Arc::new("/".parse().unwrap())
             }
         }
     };
