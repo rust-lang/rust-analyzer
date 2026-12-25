@@ -93,4 +93,6 @@ define_unstable_features! {
     type_changing_struct_update,
     gca_const_items,
     gca_min_const_items,
+    auto_traits,
+    doc_notable_trait,
 }
