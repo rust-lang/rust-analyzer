@@ -10,6 +10,7 @@ use crate::{FilePosition, NavigationTarget, RangeInfo, TryToNav};
 
 pub struct GotoImplementationConfig {
     pub filter_adjacent_derive_implementations: bool,
+    pub definitions_only: bool,
 }
 
 // Feature: Go to Implementation
@@ -49,13 +50,14 @@ pub(crate) fn goto_implementation(
                             NameClass::PatFieldShorthand { .. } => None,
                         })
                     }
-                    ast::NameLike::NameRef(name_ref) => NameRefClass::classify(&sema, name_ref)
-                        .and_then(|class| match class {
+                    ast::NameLike::NameRef(name_ref) if !config.definitions_only => {
+                        NameRefClass::classify(&sema, name_ref).and_then(|class| match class {
                             NameRefClass::Definition(def, _) => Some(def),
                             NameRefClass::FieldShorthand { .. }
                             | NameRefClass::ExternCrateShorthand { .. } => None,
-                        }),
-                    ast::NameLike::Lifetime(_) => None,
+                        })
+                    }
+                    _ => None,
                 })
                 .and_then(|def| {
                     let navs = match def {
@@ -144,8 +146,10 @@ mod tests {
 
     use crate::{GotoImplementationConfig, fixture};
 
-    const TEST_CONFIG: &GotoImplementationConfig =
-        &GotoImplementationConfig { filter_adjacent_derive_implementations: false };
+    const TEST_CONFIG: &GotoImplementationConfig = &GotoImplementationConfig {
+        filter_adjacent_derive_implementations: false,
+        definitions_only: false,
+    };
 
     #[track_caller]
     fn check(#[rust_analyzer::rust_fixture] ra_fixture: &str) {
@@ -449,7 +453,10 @@ fn test() {
     #[test]
     fn filter_adjacent_derives() {
         check_with_config(
-            &GotoImplementationConfig { filter_adjacent_derive_implementations: true },
+            &GotoImplementationConfig {
+                filter_adjacent_derive_implementations: true,
+                ..*TEST_CONFIG
+            },
             r#"
 //- minicore: clone, copy, derive
 
