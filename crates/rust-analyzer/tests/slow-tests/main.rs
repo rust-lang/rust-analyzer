@@ -1759,7 +1759,7 @@ pub fn example() {}
     .wait_until_workspace_is_loaded();
 
     server.send_request::<RunTestRequest>(RunTestParams {
-        include: Some(vec!["missing_target::it_works".to_string()]),
+        include: Some(vec!["missing_target::it_works".to_owned()]),
         exclude: None,
     });
     server.wait_until_test_run_ends();
