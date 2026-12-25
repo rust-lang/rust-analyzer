@@ -2066,7 +2066,7 @@ impl<'db> SemanticsImpl<'db> {
     ) -> Option<impl Iterator<Item = ItemInNs>> {
         let analyze = self.analyze(scope)?;
         let items = analyze.resolver.resolve_module_path_in_items(self.db, path);
-        Some(items.iter_items().map(|(item, _)| item.into()))
+        Some(items.iter_items().map(move |(item, _)| (item, analyze.resolver.krate()).into()))
     }
 
     fn resolve_variant(&self, record_lit: ast::RecordExpr) -> Option<VariantId> {
@@ -2761,7 +2761,9 @@ impl<'db> SemanticsScope<'db> {
         for (name, entries) in scope {
             for entry in entries {
                 let def = match entry {
-                    resolver::ScopeDef::ModuleDef(it) => ScopeDef::ModuleDef(it.into()),
+                    resolver::ScopeDef::ModuleDef(it) => {
+                        ScopeDef::ModuleDef((it, self.resolver.krate()).into())
+                    }
                     resolver::ScopeDef::Unknown => ScopeDef::Unknown,
                     resolver::ScopeDef::ImplSelfType(it) => ScopeDef::ImplSelfType(it.into()),
                     resolver::ScopeDef::AdtSelfType(it) => ScopeDef::AdtSelfType(it.into()),
@@ -2834,7 +2836,8 @@ impl<'db> SemanticsScope<'db> {
 
     pub fn resolve_mod_path(&self, path: &ModPath) -> impl Iterator<Item = ItemInNs> + use<> {
         let items = self.resolver.resolve_module_path_in_items(self.db, path);
-        items.iter_items().map(|(item, _)| item.into())
+        let krate = self.resolver.krate();
+        items.iter_items().map(move |(item, _)| (item, krate).into())
     }
 
     /// Iterates over associated types that may be specified after the given path (using

@@ -88,21 +88,22 @@ impl From<EnumVariant> for EnumVariantId {
     }
 }
 
-impl_from!(
-    ModuleDefId {
-        ModuleId => Module,
-        FunctionId => Function,
-        AdtId => Adt,
-        EnumVariantId => EnumVariant,
-        ConstId => Const,
-        StaticId => Static,
-        TraitId => Trait,
-        TypeAliasId => TypeAlias,
-        BuiltinType => BuiltinType,
-        MacroId => Macro,
+impl From<(ModuleDefId, base_db::Crate)> for ModuleDef {
+    fn from((value, krate): (ModuleDefId, base_db::Crate)) -> Self {
+        match value {
+            ModuleDefId::ModuleId(value) => ModuleDef::Module(value.into()),
+            ModuleDefId::FunctionId(value) => ModuleDef::Function(value.into()),
+            ModuleDefId::AdtId(value) => ModuleDef::Adt(value.into()),
+            ModuleDefId::EnumVariantId(value) => ModuleDef::EnumVariant(value.into()),
+            ModuleDefId::ConstId(value) => ModuleDef::Const(value.into()),
+            ModuleDefId::StaticId(value) => ModuleDef::Static(value.into()),
+            ModuleDefId::TraitId(value) => ModuleDef::Trait(value.into()),
+            ModuleDefId::TypeAliasId(value) => ModuleDef::TypeAlias(value.into()),
+            ModuleDefId::BuiltinType(value) => ModuleDef::BuiltinType((value, krate).into()),
+            ModuleDefId::MacroId(value) => ModuleDef::Macro(value.into()),
+        }
     }
-    for ModuleDef
-);
+}
 
 impl TryFrom<ModuleDef> for ModuleDefId {
     type Error = ();
@@ -228,7 +229,15 @@ impl From<(ExpressionStoreOwnerId, LabelId)> for Label {
     }
 }
 
-impl_from!(ItemInNsId { Types => Types, Values => Values, Macros => Macros } for ItemInNs);
+impl From<(ItemInNsId, base_db::Crate)> for ItemInNs {
+    fn from((value, krate): (ItemInNsId, base_db::Crate)) -> Self {
+        match value {
+            ItemInNsId::Types(value) => ItemInNs::Types((value, krate).into()),
+            ItemInNsId::Values(value) => ItemInNs::Values((value, krate).into()),
+            ItemInNsId::Macros(value) => ItemInNs::Macros(value.into()),
+        }
+    }
+}
 
 impl TryFrom<ItemInNs> for hir_def::item_scope::ItemInNs {
     type Error = ();
@@ -241,9 +250,9 @@ impl TryFrom<ItemInNs> for hir_def::item_scope::ItemInNs {
     }
 }
 
-impl From<hir_def::builtin_type::BuiltinType> for BuiltinType {
-    fn from(inner: hir_def::builtin_type::BuiltinType) -> Self {
-        Self { inner }
+impl From<(hir_def::builtin_type::BuiltinType, base_db::Crate)> for BuiltinType {
+    fn from((inner, krate): (hir_def::builtin_type::BuiltinType, base_db::Crate)) -> Self {
+        Self { inner, krate: krate.into() }
     }
 }
 

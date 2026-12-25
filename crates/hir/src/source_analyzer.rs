@@ -1478,7 +1478,9 @@ impl<'db> SourceAnalyzer<'db> {
                         };
                         (
                             GenericSubstitution::new(generic_def_id, subst, self.type_owner),
-                            PathResolution::Def(ModuleDefId::from(fn_id.0).into()),
+                            PathResolution::Def(
+                                (ModuleDefId::from(fn_id.0), self.resolver.krate()).into(),
+                            ),
                         )
                     }
                     _ => return None,
@@ -1931,7 +1933,7 @@ fn resolve_hir_path_<'db>(
                 trait_id.trait_items(db).associated_type_by_name(unresolved.name)
         {
             return Some((
-                PathResolution::Def(ModuleDefId::from(type_alias_id).into()),
+                PathResolution::Def((ModuleDefId::from(type_alias_id), resolver.krate()).into()),
                 ty_is_visible,
             ));
         }
@@ -1944,7 +1946,9 @@ fn resolve_hir_path_<'db>(
             }
             TypeNs::EnumVariantId(it) => PathResolution::Def(EnumVariant::from(it).into()),
             TypeNs::TypeAliasId(it) => PathResolution::Def(TypeAlias::from(it).into()),
-            TypeNs::BuiltinType(it) => PathResolution::Def(BuiltinType::from(it).into()),
+            TypeNs::BuiltinType(it) => {
+                PathResolution::Def(BuiltinType::from((it, resolver.krate())).into())
+            }
             TypeNs::TraitId(it) => PathResolution::Def(Trait::from(it).into()),
             TypeNs::ModuleId(it) => PathResolution::Def(ModuleDef::Module(it.into())),
         };
@@ -1973,7 +1977,7 @@ fn resolve_hir_path_<'db>(
         resolver
             .resolve_module_path_in_items(db, path.mod_path()?)
             .take_types_full()
-            .map(|it| (PathResolution::Def(it.def.into()), it.vis))
+            .map(|it| (PathResolution::Def((it.def, resolver.krate()).into()), it.vis))
     };
 
     let macros = || {
@@ -2134,7 +2138,9 @@ fn resolve_hir_path_qualifier<'db>(
             && let Some(type_alias_id) =
                 trait_id.trait_items(db).associated_type_by_name(unresolved.name)
         {
-            return Some(PathResolution::Def(ModuleDefId::from(type_alias_id).into()));
+            return Some(PathResolution::Def(
+                (ModuleDefId::from(type_alias_id), resolver.krate()).into(),
+            ));
         }
 
         let res = match ty {
@@ -2145,7 +2151,9 @@ fn resolve_hir_path_qualifier<'db>(
             }
             TypeNs::EnumVariantId(it) => PathResolution::Def(EnumVariant::from(it).into()),
             TypeNs::TypeAliasId(it) => PathResolution::Def(TypeAlias::from(it).into()),
-            TypeNs::BuiltinType(it) => PathResolution::Def(BuiltinType::from(it).into()),
+            TypeNs::BuiltinType(it) => {
+                PathResolution::Def(BuiltinType::from((it, resolver.krate())).into())
+            }
             TypeNs::TraitId(it) => PathResolution::Def(Trait::from(it).into()),
             TypeNs::ModuleId(it) => PathResolution::Def(ModuleDef::Module(it.into())),
         };
@@ -2170,7 +2178,7 @@ fn resolve_hir_path_qualifier<'db>(
         resolver
             .resolve_module_path_in_items(db, path.mod_path()?)
             .take_types()
-            .map(|it| PathResolution::Def(it.into()))
+            .map(|it| PathResolution::Def((it, resolver.krate()).into()))
     })
 }
 

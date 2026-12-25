@@ -866,17 +866,17 @@ pub(super) fn literal(
     .original;
 
     let parse_float = |text: &str| {
-        if ty.as_builtin().map(|it| it.is_f16()).unwrap_or(false) {
+        if ty.as_builtin(sema.db).map(|it| it.is_f16()).unwrap_or(false) {
             match text.parse::<f16>() {
                 Ok(num) => Ok(format!("{num} (bits: 0x{:X})", num.to_bits())),
                 Err(e) => Err(e.0.to_owned()),
             }
-        } else if ty.as_builtin().map(|it| it.is_f32()).unwrap_or(false) {
+        } else if ty.as_builtin(sema.db).map(|it| it.is_f32()).unwrap_or(false) {
             match text.parse::<f32>() {
                 Ok(num) => Ok(format!("{num} (bits: 0x{:X})", num.to_bits())),
                 Err(e) => Err(e.to_string()),
             }
-        } else if ty.as_builtin().map(|it| it.is_f128()).unwrap_or(false) {
+        } else if ty.as_builtin(sema.db).map(|it| it.is_f128()).unwrap_or(false) {
             match text.parse::<f128>() {
                 Ok(num) => Ok(format!("{num} (bits: 0x{:X})", num.to_bits())),
                 Err(e) => Err(e.0.to_owned()),
