@@ -1,10 +1,10 @@
 use std::env::temp_dir;
 
-use base_db::{CrateGraphBuilder, ProcMacroPaths};
+use base_db::{CrateGraphBuilder, ProcMacroPaths, TargetKind};
 use cargo_metadata::Metadata;
 use cfg::{CfgAtom, CfgDiff};
 use expect_test::{ExpectFile, expect_file};
-use intern::sym;
+use intern::{Symbol, sym};
 use paths::{AbsPath, AbsPathBuf, Utf8Path, Utf8PathBuf};
 use rustc_hash::FxHashMap;
 use serde::de::DeserializeOwned;
@@ -181,6 +181,147 @@ fn cargo_hello_world_project_model() {
         crate_graph,
         expect_file!["../test_data/output/cargo_hello_world_project_model.txt"],
     )
+}
+
+#[test]
+fn cargo_build_script_uses_host_cfg() {
+    let mut workspace = load_workspace_from_metadata("ripgrep-metadata.json");
+    let target_only = CfgAtom::Flag(Symbol::intern("target_only"));
+    let host_only = CfgAtom::Flag(Symbol::intern("host_only"));
+    let ProjectWorkspaceKind::Cargo { cargo, .. } = &mut workspace.kind else { unreachable!() };
+    cargo.host_cfg = Some(vec![host_only.clone()]);
+    workspace.rustc_cfg.push(target_only.clone());
+    let (graph, _) = to_crate_graph(workspace, &mut Default::default());
+
+    let mut has_build_script = false;
+    let mut has_proc_macro = false;
+    let mut has_target_crate = false;
+    for id in graph.iter() {
+        let krate = &graph[id];
+        if krate.basic.target_kind == TargetKind::BuildScript {
+            has_build_script = true;
+            assert!(!krate.cfg_options.check_atom(&target_only));
+            assert!(krate.cfg_options.check_atom(&host_only));
+        } else if krate.basic.target_kind == (TargetKind::Lib { is_proc_macro: true }) {
+            has_proc_macro = true;
+            assert!(krate.cfg_options.check_atom(&target_only));
+            assert!(!krate.cfg_options.check_atom(&host_only));
+        } else if krate.basic.target_kind == TargetKind::Bin {
+            has_target_crate = true;
+            assert!(krate.cfg_options.check_atom(&target_only));
+            assert!(!krate.cfg_options.check_atom(&host_only));
+        }
+    }
+    assert!(has_build_script && has_proc_macro && has_target_crate);
+}
+
+#[test]
+fn cargo_build_script_falls_back_when_host_cfg_is_unavailable() {
+    let mut workspace = load_workspace_from_metadata("ripgrep-metadata.json");
+    let target_only = CfgAtom::Flag(Symbol::intern("target_only"));
+    workspace.rustc_cfg.push(target_only.clone());
+    let (graph, _) = to_crate_graph(workspace, &mut Default::default());
+    let build =
+        graph.iter().find(|&id| graph[id].basic.target_kind == TargetKind::BuildScript).unwrap();
+    assert!(graph[build].cfg_options.check_atom(&target_only));
+}
+
+#[test]
+fn cargo_build_dependencies_use_host_cfg() {
+    let mut workspace = load_workspace_from_metadata("ripgrep-metadata.json");
+    let target_only = CfgAtom::Flag(Symbol::intern("target_only"));
+    let host_only = CfgAtom::Flag(Symbol::intern("host_only"));
+    let ProjectWorkspaceKind::Cargo { cargo, .. } = &mut workspace.kind else { unreachable!() };
+    cargo.host_cfg = Some(vec![host_only.clone()]);
+    workspace.rustc_cfg.push(target_only.clone());
+
+    let (graph, _) = to_crate_graph(workspace, &mut Default::default());
+    let build =
+        graph.iter().find(|&id| graph[id].basic.target_kind == TargetKind::BuildScript).unwrap();
+    let bin = graph
+        .iter()
+        .find(|&id| {
+            graph[id].basic.target_kind == TargetKind::Bin
+                && graph[id]
+                    .extra
+                    .display_name
+                    .as_ref()
+                    .is_some_and(|name| name.to_string() == "rg")
+        })
+        .unwrap();
+    let dep = |id, name: &str| {
+        graph[id]
+            .basic
+            .dependencies
+            .iter()
+            .find(|dep| dep.name.to_string() == name)
+            .unwrap()
+            .crate_id
+    };
+    let host_clap = dep(build, "clap");
+    let target_clap = dep(bin, "clap");
+    assert_ne!(host_clap, target_clap);
+    assert!(graph[host_clap].cfg_options.check_atom(&host_only));
+    assert!(!graph[host_clap].cfg_options.check_atom(&target_only));
+    assert!(graph[target_clap].cfg_options.check_atom(&target_only));
+    assert!(!graph[target_clap].cfg_options.check_atom(&host_only));
+
+    let host_bitflags = dep(host_clap, "bitflags");
+    let target_bitflags = dep(target_clap, "bitflags");
+    assert_ne!(host_bitflags, target_bitflags);
+    assert!(graph[host_bitflags].cfg_options.check_atom(&host_only));
+    assert!(graph[target_bitflags].cfg_options.check_atom(&target_only));
+}
+
+#[test]
+fn cargo_build_script_uses_host_sysroot() {
+    let mut workspace = load_workspace_from_metadata("ripgrep-metadata.json");
+    let mut sysroot = Sysroot::discover(
+        AbsPath::assert(Utf8Path::new(env!("CARGO_MANIFEST_DIR"))),
+        &Default::default(),
+    );
+    let loaded = sysroot
+        .load_workspace(&RustSourceWorkspaceConfig::default_cargo(), false, &|_| ())
+        .expect("rust source workspace is required");
+    sysroot.set_workspace(loaded);
+    workspace.sysroot = sysroot;
+
+    let target_only = CfgAtom::Flag(Symbol::intern("target_only"));
+    let host_only = CfgAtom::Flag(Symbol::intern("host_only"));
+    workspace.rustc_cfg.push(target_only.clone());
+    let ProjectWorkspaceKind::Cargo { cargo, .. } = &mut workspace.kind else { unreachable!() };
+    cargo.host_cfg = Some(vec![host_only.clone()]);
+
+    let (graph, _) = to_crate_graph(workspace, &mut Default::default());
+    let build =
+        graph.iter().find(|&id| graph[id].basic.target_kind == TargetKind::BuildScript).unwrap();
+    let bin = graph.iter().find(|&id| graph[id].basic.target_kind == TargetKind::Bin).unwrap();
+    let std_dep = |id| {
+        graph[id]
+            .basic
+            .dependencies
+            .iter()
+            .find(|dep| dep.name.to_string() == "std")
+            .unwrap()
+            .crate_id
+    };
+    let host_std = &graph[std_dep(build)].cfg_options;
+    let target_std = &graph[std_dep(bin)].cfg_options;
+    assert!(host_std.check_atom(&host_only));
+    assert!(!host_std.check_atom(&target_only));
+    assert!(target_std.check_atom(&target_only));
+    assert!(!target_std.check_atom(&host_only));
+
+    let host_clap = graph[build]
+        .basic
+        .dependencies
+        .iter()
+        .find(|dep| dep.name.to_string() == "clap")
+        .unwrap()
+        .crate_id;
+    let host_clap_std = &graph[std_dep(host_clap)].cfg_options;
+    assert!(host_clap_std.check_atom(&host_only));
+    assert!(!host_clap_std.check_atom(&target_only));
 }
 
 #[test]

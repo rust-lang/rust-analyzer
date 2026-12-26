@@ -3,8 +3,9 @@
 use std::{borrow::Cow, ops, str::from_utf8};
 
 use anyhow::Context;
-use base_db::{Env, TargetKind};
+use base_db::{Env, TargetKind, target::TargetLoadResult};
 use cargo_metadata::{CargoOpt, MetadataCommand, PackageId};
+use cfg::CfgAtom;
 use la_arena::{Arena, Idx};
 use paths::{AbsPath, AbsPathBuf, Utf8Path, Utf8PathBuf};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -45,6 +46,9 @@ pub struct CargoWorkspace {
     /// configuration option.
     env: Env,
     requires_rustc_private: bool,
+    /// Host compiler data for build scripts.
+    pub(crate) host_cfg: Option<Vec<CfgAtom>>,
+    pub(crate) host_target: Option<TargetLoadResult>,
 }
 
 impl ops::Index<Package> for CargoWorkspace {
@@ -492,6 +496,8 @@ impl CargoWorkspace {
             requires_rustc_private,
             is_sysroot,
             env: cargo_env,
+            host_cfg: None,
+            host_target: None,
         }
     }
 

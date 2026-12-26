@@ -315,6 +315,22 @@ impl ProjectWorkspace {
                     rustc_cfg::get(toolchain_config, targets.first().map(Deref::deref), extra_env)
                 })
                 .expect("failed to spawn thread");
+            let host_info = Builder::new()
+                .name("ProjectWorkspace::host_info".to_owned())
+                .spawn_scoped(s, || {
+                    // Use Cargo's explicit host tuple so that project-level
+                    // build.target cannot turn this into a target query.
+                    let cfg = rustc_cfg::get(toolchain_config, Some("host-tuple"), extra_env);
+                    let data = target_data::get(
+                        toolchain_config,
+                        Some("host-tuple"),
+                        extra_env,
+                        toolchain.as_ref(),
+                    )
+                    .map_err(|err| err.to_string().into());
+                    (cfg, data)
+                })
+                .expect("failed to spawn thread");
             let target_data = Builder::new()
                 .name("ProjectWorkspace::target_data".to_owned())
                 .spawn_scoped(s, || {
@@ -420,6 +436,7 @@ impl ProjectWorkspace {
                 .expect("failed to spawn thread");
             thread::Result::Ok((
                 rustc_cfg.join()?,
+                host_info.join()?,
                 target_data.join()?,
                 rustc_dir.join()?,
                 loaded_sysroot.join()?,
@@ -428,11 +445,18 @@ impl ProjectWorkspace {
             ))
         });
 
-        let (rustc_cfg, data_layout, mut rustc, loaded_sysroot, cargo_metadata, mut cargo_env) =
-            match join {
-                Ok(it) => it,
-                Err(e) => std::panic::resume_unwind(e),
-            };
+        let (
+            rustc_cfg,
+            (host_cfg, host_target),
+            data_layout,
+            mut rustc,
+            loaded_sysroot,
+            cargo_metadata,
+            mut cargo_env,
+        ) = match join {
+            Ok(it) => it,
+            Err(e) => std::panic::resume_unwind(e),
+        };
 
         for (key, value) in config.extra_env.iter() {
             if let Some(value) = value {
@@ -445,7 +469,13 @@ impl ProjectWorkspace {
                 "Failed to read Cargo metadata from Cargo.toml file {cargo_toml}, {toolchain:?}",
             )
         })?;
-        let cargo = CargoWorkspace::new(meta, cargo_toml.clone(), cargo_env, false);
+        let mut cargo = CargoWorkspace::new(meta, cargo_toml.clone(), cargo_env, false);
+        if !host_cfg.is_empty() && host_target.is_ok() {
+            cargo.host_cfg = Some(host_cfg);
+            cargo.host_target = Some(host_target);
+        } else {
+            tracing::warn!("host compiler configuration unavailable; using target configuration");
+        }
         if let Some(loaded_sysroot) = loaded_sysroot {
             tracing::info!(src_root = ?sysroot.rust_lib_src_root(), root = %loaded_sysroot, "Loaded sysroot");
             sysroot.set_workspace(loaded_sysroot);
@@ -611,11 +641,22 @@ impl ProjectWorkspace {
         );
         let cargo_script = fetch_metadata.exec(false, &|_| ()).ok().map(|(ws, error)| {
             let cargo_config_extra_env = cargo_config_env(&config_file, &config.extra_env);
-            (
-                CargoWorkspace::new(ws, detached_file.clone(), cargo_config_extra_env, false),
-                WorkspaceBuildScripts::default(),
-                error.map(Arc::new),
-            )
+            let mut workspace =
+                CargoWorkspace::new(ws, detached_file.clone(), cargo_config_extra_env, false);
+            let query = QueryConfig::Rustc(&sysroot, dir.as_ref());
+            let host_cfg = rustc_cfg::get(query, None, &config.extra_env);
+            if let Ok(host_target) =
+                target_data::get(query, None, &config.extra_env, toolchain.as_ref())
+                && !host_cfg.is_empty()
+            {
+                workspace.host_cfg = Some(host_cfg);
+                workspace.host_target = Some(Ok(host_target));
+            } else {
+                tracing::warn!(
+                    "host compiler configuration unavailable; using target configuration"
+                );
+            }
+            (workspace, WorkspaceBuildScripts::default(), error.map(Arc::new))
         });
 
         Ok(ProjectWorkspace {
@@ -1011,30 +1052,44 @@ impl ProjectWorkspace {
                 crate_ws_data,
             ),
             ProjectWorkspaceKind::Cargo { cargo, rustc, build_scripts, error: _ } => {
+                let host_cfg = cargo.host_cfg.clone().unwrap_or_else(|| rustc_cfg.clone());
+                let host_ws_data = Arc::new(CrateWorkspaceData {
+                    toolchain: self.toolchain.clone(),
+                    target: cargo.host_target.clone().unwrap_or_else(|| self.target.clone()),
+                });
                 cargo_to_crate_graph(
                     load,
                     rustc.as_ref().map(|a| a.as_ref()).ok(),
                     cargo,
                     sysroot,
                     rustc_cfg.clone(),
+                    host_cfg,
                     cfg_overrides,
                     build_scripts,
                     self.set_test,
                     crate_ws_data,
+                    host_ws_data,
                 )
             }
             ProjectWorkspaceKind::DetachedFile { file, cargo: cargo_script, .. } => {
                 if let Some((cargo, build_scripts, _)) = cargo_script {
+                    let host_cfg = cargo.host_cfg.clone().unwrap_or_else(|| rustc_cfg.clone());
+                    let host_ws_data = Arc::new(CrateWorkspaceData {
+                        toolchain: self.toolchain.clone(),
+                        target: cargo.host_target.clone().unwrap_or_else(|| self.target.clone()),
+                    });
                     cargo_to_crate_graph(
                         &mut |path| load(path),
                         None,
                         cargo,
                         sysroot,
                         rustc_cfg.clone(),
+                        host_cfg,
                         cfg_overrides,
                         build_scripts,
                         self.set_test,
                         crate_ws_data,
+                        host_ws_data,
                     )
                 } else {
                     detached_file_to_crate_graph(
@@ -1267,10 +1322,12 @@ fn cargo_to_crate_graph(
     cargo: &CargoWorkspace,
     sysroot: &Sysroot,
     rustc_cfg: Vec<CfgAtom>,
+    host_rustc_cfg: Vec<CfgAtom>,
     override_cfg: &CfgOverrides,
     build_scripts: &WorkspaceBuildScripts,
     set_test: bool,
     crate_ws_data: Arc<CrateWorkspaceData>,
+    host_ws_data: Arc<CrateWorkspaceData>,
 ) -> (CrateGraphBuilder, ProcMacroPaths) {
     let _p = tracing::info_span!("cargo_to_crate_graph").entered();
     let mut res = (CrateGraphBuilder::default(), ProcMacroPaths::default());
@@ -1279,23 +1336,80 @@ fn cargo_to_crate_graph(
         crate_graph,
         sysroot,
         rustc_cfg.clone(),
-        load,
+        &mut *load,
         crate_ws_data.clone(),
     );
+    let cross_build = (CfgOptions::from_iter(rustc_cfg.clone())
+        != CfgOptions::from_iter(host_rustc_cfg.clone())
+        || crate_ws_data != host_ws_data)
+        && !cargo.is_sysroot()
+        && cargo.packages().any(|pkg| {
+            cargo[pkg].is_member
+                && cargo[pkg]
+                    .targets
+                    .iter()
+                    .any(|&target| cargo[target].kind == TargetKind::BuildScript)
+        });
+    // Host-only crates need a host-configured sysroot as well as host cfgs.
+    let (host_public_deps, host_libproc_macro) = if cross_build {
+        sysroot_to_crate_graph(
+            crate_graph,
+            sysroot,
+            host_rustc_cfg.clone(),
+            &mut *load,
+            host_ws_data.clone(),
+        )
+    } else {
+        (public_deps.clone(), libproc_macro)
+    };
     let cargo_path = sysroot.tool_path(Tool::Cargo, cargo.workspace_root(), cargo.env());
 
     let cfg_options = CfgOptions::from_iter(rustc_cfg);
+    let host_cfg_options = CfgOptions::from_iter(host_rustc_cfg);
+
+    // Build dependencies, and their transitive normal dependencies, are built
+    // for the host. A package used by firmware too needs a separate crate.
+    let mut host_dependencies = FxHashSet::default();
+    let mut pending = VecDeque::new();
+    if cross_build {
+        for pkg in cargo.packages() {
+            if cargo[pkg].is_member
+                && cargo[pkg]
+                    .targets
+                    .iter()
+                    .any(|&target| cargo[target].kind == TargetKind::BuildScript)
+            {
+                pending.extend(
+                    cargo[pkg]
+                        .dependencies
+                        .iter()
+                        .filter(|dep| dep.kind == DepKind::Build)
+                        .map(|dep| dep.pkg),
+                );
+            }
+        }
+        while let Some(pkg) = pending.pop_front() {
+            if host_dependencies.insert(pkg) {
+                pending.extend(
+                    cargo[pkg]
+                        .dependencies
+                        .iter()
+                        .filter(|dep| dep.kind == DepKind::Normal)
+                        .map(|dep| dep.pkg),
+                );
+            }
+        }
+    }
 
     // Mapping of a package to its library target
     let mut pkg_to_lib_crate = FxHashMap::default();
+    let mut pkg_to_host_lib_crate = FxHashMap::default();
     let mut pkg_crates = FxHashMap::default();
     let workspace_proc_macro_cwd = Arc::new(cargo.workspace_root().to_path_buf());
 
     // Next, create crates for each package, target pair
     for pkg in cargo.packages() {
-        let cfg_options = {
-            let mut cfg_options = cfg_options.clone();
-
+        let package_cfg = |mut cfg_options: CfgOptions| {
             if cargo[pkg].is_local {
                 if set_test && !cargo.is_sysroot() {
                     // Add test cfg for local crates
@@ -1307,6 +1421,8 @@ fn cargo_to_crate_graph(
             override_cfg.apply(&mut cfg_options, &cargo[pkg].name);
             cfg_options
         };
+        let cfg_options = package_cfg(cfg_options.clone());
+        let host_cfg_options = package_cfg(host_cfg_options.clone());
 
         let mut lib_tgt = None;
         for &tgt in cargo[pkg].targets.iter() {
@@ -1325,40 +1441,53 @@ fn cargo_to_crate_graph(
 
             let Some(file_id) = load(root) else { continue };
 
-            let build_data = build_scripts.get_output(pkg);
+            // Build-script output configures the package's other targets, not
+            // the build script itself, which has already run at that point.
+            let build_data =
+                if kind == TargetKind::BuildScript { None } else { build_scripts.get_output(pkg) };
+            let origin = if pkg_data.is_local {
+                if cargo.is_sysroot() {
+                    CrateOrigin::Lang(LangCrateOrigin::from(&*pkg_data.name))
+                } else {
+                    CrateOrigin::Local {
+                        repo: pkg_data.repository.clone(),
+                        name: Some(Symbol::intern(&pkg_data.name)),
+                    }
+                }
+            } else if cargo.is_sysroot() {
+                CrateOrigin::Lang(LangCrateOrigin::Dependency)
+            } else {
+                CrateOrigin::Library {
+                    repo: pkg_data.repository.clone(),
+                    name: Symbol::intern(&pkg_data.name),
+                }
+            };
+            let proc_macro_cwd = if pkg_data.is_member {
+                workspace_proc_macro_cwd.clone()
+            } else {
+                Arc::new(pkg_data.manifest.parent().to_path_buf())
+            };
             let crate_id = add_target_crate_root(
                 crate_graph,
                 proc_macros,
                 cargo,
                 pkg_data,
                 build_data.zip(Some(build_scripts.error().is_some())),
-                cfg_options.clone(),
+                if kind == TargetKind::BuildScript {
+                    host_cfg_options.clone()
+                } else {
+                    cfg_options.clone()
+                },
                 file_id,
                 name,
                 kind,
-                if pkg_data.is_local {
-                    if cargo.is_sysroot() {
-                        CrateOrigin::Lang(LangCrateOrigin::from(&*pkg_data.name))
-                    } else {
-                        CrateOrigin::Local {
-                            repo: pkg_data.repository.clone(),
-                            name: Some(Symbol::intern(&pkg_data.name)),
-                        }
-                    }
-                } else if cargo.is_sysroot() {
-                    CrateOrigin::Lang(LangCrateOrigin::Dependency)
+                origin.clone(),
+                if kind == TargetKind::BuildScript {
+                    host_ws_data.clone()
                 } else {
-                    CrateOrigin::Library {
-                        repo: pkg_data.repository.clone(),
-                        name: Symbol::intern(&pkg_data.name),
-                    }
+                    crate_ws_data.clone()
                 },
-                crate_ws_data.clone(),
-                if pkg_data.is_member {
-                    workspace_proc_macro_cwd.clone()
-                } else {
-                    Arc::new(pkg_data.manifest.parent().to_path_buf())
-                },
+                proc_macro_cwd.clone(),
                 &cargo_path,
             );
             if let TargetKind::Lib { .. } = kind {
@@ -1367,7 +1496,9 @@ fn cargo_to_crate_graph(
             }
             // Even crates that don't set proc-macro = true are allowed to depend on proc_macro
             // (just none of the APIs work when called outside of a proc macro).
-            if let Some(proc_macro) = libproc_macro {
+            let proc_macro =
+                if kind == TargetKind::BuildScript { host_libproc_macro } else { libproc_macro };
+            if let Some(proc_macro) = proc_macro {
                 add_proc_macro_dep(
                     crate_graph,
                     crate_id,
@@ -1376,13 +1507,45 @@ fn cargo_to_crate_graph(
                 );
             }
 
+            if matches!(kind, TargetKind::Lib { .. }) && host_dependencies.contains(&pkg) {
+                let host_crate = add_target_crate_root(
+                    crate_graph,
+                    proc_macros,
+                    cargo,
+                    pkg_data,
+                    build_data.zip(Some(build_scripts.error().is_some())),
+                    host_cfg_options.clone(),
+                    file_id,
+                    name,
+                    kind,
+                    origin,
+                    host_ws_data.clone(),
+                    proc_macro_cwd,
+                    &cargo_path,
+                );
+                host_public_deps.add_to_crate_graph(crate_graph, host_crate);
+                if let Some(proc_macro) = host_libproc_macro {
+                    add_proc_macro_dep(
+                        crate_graph,
+                        host_crate,
+                        proc_macro,
+                        matches!(kind, TargetKind::Lib { is_proc_macro: true }),
+                    );
+                }
+                pkg_to_host_lib_crate.insert(pkg, host_crate);
+            }
+
             pkg_crates.entry(pkg).or_insert_with(Vec::new).push((crate_id, kind));
         }
 
         // Set deps to the core, std and to the lib target of the current package
         for &(from, kind) in pkg_crates.get(&pkg).into_iter().flatten() {
             // Add sysroot deps first so that a lib target named `core` etc. can overwrite them.
-            public_deps.add_to_crate_graph(crate_graph, from);
+            if kind == TargetKind::BuildScript {
+                host_public_deps.add_to_crate_graph(crate_graph, from);
+            } else {
+                public_deps.add_to_crate_graph(crate_graph, from);
+            }
 
             // Add dep edge of all targets to the package's lib target
             if let Some((to, name)) = lib_tgt.clone()
@@ -1406,7 +1569,7 @@ fn cargo_to_crate_graph(
     // target of downstream.
     for pkg in cargo.packages() {
         for dep in &cargo[pkg].dependencies {
-            let Some(&to) = pkg_to_lib_crate.get(&dep.pkg) else { continue };
+            let Some(&target_to) = pkg_to_lib_crate.get(&dep.pkg) else { continue };
             let Some(targets) = pkg_crates.get(&pkg) else { continue };
 
             let name = CrateName::new(&dep.name).unwrap();
@@ -1415,6 +1578,11 @@ fn cargo_to_crate_graph(
                 if (dep.kind == DepKind::Build) != (kind == TargetKind::BuildScript) {
                     continue;
                 }
+                let to = if kind == TargetKind::BuildScript {
+                    pkg_to_host_lib_crate.get(&dep.pkg).copied().unwrap_or(target_to)
+                } else {
+                    target_to
+                };
 
                 // If the dependency is a dev-dependency with both crates being member libraries of
                 // the workspace we delay adding the edge. The reason can be read up on in
@@ -1434,6 +1602,19 @@ fn cargo_to_crate_graph(
 
                 add_dep(crate_graph, from, name.clone(), to)
             }
+        }
+    }
+
+    // The host copies of build dependencies must also use host copies of
+    // their own normal dependencies, recursively.
+    for (pkg, &from) in &pkg_to_host_lib_crate {
+        for dep in cargo[*pkg].dependencies.iter().filter(|dep| dep.kind == DepKind::Normal) {
+            let Some(&to) =
+                pkg_to_host_lib_crate.get(&dep.pkg).or_else(|| pkg_to_lib_crate.get(&dep.pkg))
+            else {
+                continue;
+            };
+            add_dep(crate_graph, from, CrateName::new(&dep.name).unwrap(), to);
         }
     }
 
@@ -1737,7 +1918,7 @@ fn add_target_crate_root(
     crate_id
 }
 
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Clone)]
 struct SysrootPublicDeps {
     deps: Vec<(CrateName, CrateBuilderId, bool)>,
 }
@@ -1821,6 +2002,7 @@ fn sysroot_to_crate_graph(
                 None,
                 cargo,
                 &Sysroot::empty(),
+                rustc_cfg.clone(),
                 rustc_cfg,
                 &CfgOverrides {
                     global: CfgDiff::new(
@@ -1835,6 +2017,7 @@ fn sysroot_to_crate_graph(
                 },
                 &WorkspaceBuildScripts::default(),
                 false,
+                crate_ws_data.clone(),
                 crate_ws_data,
             );
 
