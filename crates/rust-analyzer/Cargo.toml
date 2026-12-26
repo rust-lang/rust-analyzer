@@ -85,6 +85,10 @@ windows-sys = { version = "0.61", features = [
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
 jemallocator = { version = "0.7.0", package = "tikv-jemallocator", features = ["stats"], optional = true }
 
+# Return freed memory to the OS even when idle. jemalloc does not support this on all targets, notably musl and macOS.
+[target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dependencies]
+jemallocator = { version = "0.7.0", package = "tikv-jemallocator", features = ["background_threads"], optional = true }
+
 [dev-dependencies]
 expect-test = "1.5.1"
 xshell.workspace = true
