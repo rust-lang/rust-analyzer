@@ -1,5 +1,5 @@
 <!---
-lsp/ext.rs hash: 99e704e0b058c690
+lsp/ext.rs hash: c7f9e7031261042e
 
 If you need to change the above hash to make the test pass, please check if you
 need to adjust this doc as well and ping this issue:
