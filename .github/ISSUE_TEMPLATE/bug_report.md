@@ -16,6 +16,8 @@ Before submitting, please make sure that you're not running into one of these kn
  1. on-the-fly diagnostics are mostly unimplemented (`cargo check` diagnostics will be shown when saving a file): #3107
 
 Otherwise please try to provide information which will help us to fix the issue faster. Minimal reproducible examples with few dependencies are especially lovely <3.
+
+Please do not include LLM writings. See [our AI policy](https://github.com/rust-lang/rust-analyzer/blob/master/AI_POLICY.md) for details.
 -->
 
 **rust-analyzer version**: (eg. output of "rust-analyzer: Show RA Version" command, accessible in VSCode via <kbd>Ctrl/⌘</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>)
