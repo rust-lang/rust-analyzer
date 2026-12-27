@@ -1247,12 +1247,14 @@ pub(crate) fn handle_completion_resolve(
 
     let Some(corresponding_completion) = completions.into_iter().find(|completion_item| {
         // Avoid computing hashes for items that obviously do not match
-        // r-a might append a detail-based suffix to the label, so we cannot check for equality
-        original_completion.label.starts_with(completion_item.label.primary.as_str())
+        // - r-a might append a detail-based suffix to the label, so we cannot check for equality
+        // - *ref_match* will insert prefix before the label, so we cannot check the starts_with
+        original_completion.label.contains(completion_item.label.primary.as_str())
             && resolve_data_hash == completion_item_hash(completion_item, resolve_data.for_ref)
     }) else {
         return Ok(original_completion);
     };
+    let ref_match = corresponding_completion.ref_match().filter(|_| resolve_data.for_ref);
 
     let mut resolved_completions = to_proto::completion_items(
         &snap.config,
@@ -1297,6 +1299,22 @@ pub(crate) fn handle_completion_resolve(
         } else {
             resolved_completion.additional_text_edits = Some(additional_edits);
         }
+    }
+
+    // From lsp::to_proto::completion_item()
+    if let Some((_label, indel, _relevance)) = ref_match {
+        let additional_edit = to_proto::text_edit(&line_index, indel);
+
+        if !all_edits_are_disjoint(&resolved_completion, std::slice::from_ref(&additional_edit)) {
+            return Err(LspError::new(
+                ErrorCode::InternalError as i32,
+                "RefMatch edit overlaps with the original completion edits, this is not LSP-compliant"
+                    .into(),
+            )
+            .into());
+        }
+
+        resolved_completion.additional_text_edits.get_or_insert_default().push(additional_edit);
     }
 
     Ok(resolved_completion)
