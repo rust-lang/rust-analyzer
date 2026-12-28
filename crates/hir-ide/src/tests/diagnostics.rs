@@ -152,6 +152,78 @@ fn consume() -> Option<()> {
 }
 
 #[test]
+fn mismatches_after_unresolved_value_was_constrained() {
+    check(
+        r#"
+fn main() {
+    let x = unresolved();
+    let _: () = x;
+    let _: i32 = x;
+              // ^ expected i32, got ()
+}
+"#,
+    );
+    // The error is nested inside other types, and goes through a coercion.
+    check(
+        r#"
+struct Token { id: u32 }
+
+fn take(_: &u64) {}
+
+fn main() {
+    let id = unresolved();
+    take(&id);
+    Token { id };
+         // ^^ expected u32, got u64
+}
+"#,
+    );
+    // The error goes through the trait solver.
+    check(
+        r#"
+trait Trait { type Assoc; }
+struct S<T>(T);
+impl<T> Trait for S<T> { type Assoc = T; }
+
+fn project<T: Trait>(_: T) -> T::Assoc { loop {} }
+
+fn main() {
+    let x = unresolved();
+    let y = project(S(x));
+    let _: () = x;
+    let _: i32 = y;
+              // ^ expected i32, got ()
+}
+"#,
+    );
+    check(
+        r#"
+fn foo(x: Unresolved) {
+    let _: () = x;
+    let _: i32 = x;
+              // ^ expected i32, got ()
+}
+"#,
+    );
+}
+
+#[test]
+fn genuine_mismatches_are_kept_next_to_unresolved_values() {
+    check(
+        r#"
+fn main() {
+    let x = unresolved();
+    let _: () = x;
+    let _: i32 = x;
+              // ^ expected i32, got ()
+    let _: i32 = ();
+              // ^^ expected i32, got ()
+}
+"#,
+    );
+}
+
+#[test]
 fn method_call_on_field() {
     check(
         r#"
