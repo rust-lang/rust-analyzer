@@ -193,7 +193,6 @@ impl GenericParamsCollector {
                             })
                             .collect()
                     });
-
                 for bound in pred.type_bound_list().iter().flat_map(|l| l.bounds()) {
                     self.lower_type_bound_as_predicate(ec, bound, lifetimes.as_deref(), target);
                 }

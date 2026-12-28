@@ -49,6 +49,7 @@ impl LifetimeParamData {
         self.name.is_anon_lifetime()
     }
 
+    #[inline]
     pub fn is_late_bound(&self) -> bool {
         self.bound_type == LifetimeBoundType::LateBound
     }

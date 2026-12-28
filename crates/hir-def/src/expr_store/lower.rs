@@ -472,10 +472,11 @@ pub(crate) fn lower_function(
             }
         })
     });
-    expr_collector.elide_return_lifetime();
-    let return_type = fn_.value.ret_type().map(|ret_type| {
-        expr_collector.with_lifetime_bound_scope(LifetimeBoundScope::Return, |this| {
-            this.lower_type_ref_opt(ret_type.ty(), &mut ExprCollector::impl_trait_allocator)
+    let return_type = expr_collector.with_return_lifetime_elision_rules(|expr_collector| {
+        fn_.value.ret_type().map(|ret_type| {
+            expr_collector.with_lifetime_bound_scope(LifetimeBoundScope::Return, |this| {
+                this.lower_type_ref_opt(ret_type.ty(), &mut ExprCollector::impl_trait_allocator)
+            })
         })
     });
     expr_collector.update_to_late_bound_lifetimes();
@@ -547,8 +548,7 @@ pub struct ExprCollector<'db, 'a> {
 
     is_lowering_coroutine: bool,
 
-    lifetime_arena: Option<&'a mut Arena<LifetimeParamData>>,
-    lifetime_elision_kind: LifetimeElisionKind,
+    lifetime_elision_kind: LifetimeElisionKind<'a>,
     elision_candidates: Option<ThinVec<LifetimeRefId>>,
 
     for_type_binder: Option<ThinVec<Name>>,
@@ -703,11 +703,12 @@ pub enum ReturnLifetimeElision {
 }
 
 #[derive(Debug)]
-pub enum LifetimeElisionKind {
+pub enum LifetimeElisionKind<'a> {
     NewGenericLifetime {
         bound_type: LifetimeBoundType,
-        parent: Option<GenericDefId>,
+        parent: GenericDefId,
         return_lt: ReturnLifetimeElision,
+        lifetimes: &'a mut Arena<LifetimeParamData>,
     },
     NewHrtbLifetime {
         binder: ThinVec<Name>,
@@ -719,7 +720,7 @@ pub enum LifetimeElisionKind {
     Error,
 }
 
-impl LifetimeElisionKind {
+impl<'a> LifetimeElisionKind<'a> {
     fn can_elide(&self) -> bool {
         matches!(
             self,
@@ -782,7 +783,6 @@ impl<'db, 'a> ExprCollector<'db, 'a> {
             name_generator_index: 0,
             named_lifetime_store: NamedLifetimeStore::default(),
             for_type_binder: None,
-            lifetime_arena: None,
             lifetime_elision_kind: LifetimeElisionKind::Error,
             elision_candidates: None,
         };
@@ -806,7 +806,7 @@ impl<'db, 'a> ExprCollector<'db, 'a> {
         self
     }
 
-    fn elide_lifetime_for_binder(&mut self) -> LifetimeElisionKind {
+    fn elide_lifetime_for_binder(&mut self) -> LifetimeElisionKind<'a> {
         let binder = self.for_type_binder.take().unwrap_or_default();
         mem::replace(
             &mut self.lifetime_elision_kind,
@@ -820,25 +820,31 @@ impl<'db, 'a> ExprCollector<'db, 'a> {
         parent: GenericDefId,
         bound_type: LifetimeBoundType,
     ) {
-        self.lifetime_arena = Some(lifetimes);
         self.lifetime_elision_kind = LifetimeElisionKind::NewGenericLifetime {
             bound_type,
-            parent: Some(parent),
+            parent,
+            lifetimes,
             return_lt: ReturnLifetimeElision::None,
         };
     }
 
-    fn elide_return_lifetime(&mut self) {
+    fn with_return_lifetime_elision_rules<T>(&mut self, cb: impl FnOnce(&mut Self) -> T) -> T {
         let old_elision_kind =
             mem::replace(&mut self.lifetime_elision_kind, LifetimeElisionKind::Error);
 
         let new_elision_kind =
-            if let LifetimeElisionKind::NewGenericLifetime { return_lt, .. } = old_elision_kind {
-                LifetimeElisionKind::Lifetime(return_lt.get_lifetime_ref())
+            if let LifetimeElisionKind::NewGenericLifetime { return_lt, .. } = &old_elision_kind {
+                LifetimeElisionKind::Lifetime(return_lt.clone().get_lifetime_ref())
             } else {
                 unreachable!("Method called with non LifetimeElisionKind::NewGenericLifetime");
             };
         self.lifetime_elision_kind = new_elision_kind;
+
+        let res = cb(self);
+
+        self.lifetime_elision_kind = old_elision_kind;
+
+        res
     }
 
     fn elide_return_lifetime_for_binder(&mut self) -> ThinVec<Name> {
@@ -856,7 +862,14 @@ impl<'db, 'a> ExprCollector<'db, 'a> {
     }
 
     pub(crate) fn update_to_late_bound_lifetimes(&mut self) {
-        let lifetimes = self.lifetime_arena.as_mut().unwrap(); // Should never call with None
+        let LifetimeElisionKind::NewGenericLifetime { lifetimes, .. } =
+            &mut self.lifetime_elision_kind
+        else {
+            unreachable!(
+                "called with lifetime_elision_kind other than LifetimeElisionKind::NewGenericLifetime"
+            )
+        };
+
         for (_param_id, lifetime) in lifetimes.iter_mut() {
             let lifetime_name = &lifetime.name;
             if self.named_lifetime_store.lifetimes_in_where_clause.contains(lifetime_name) {
@@ -1222,10 +1235,13 @@ impl<'db, 'a> ExprCollector<'db, 'a> {
 
     fn lower_elided_lifetime_opt(&mut self, lifetime: Option<ast::Lifetime>) -> LifetimeRefId {
         let lifetime_ref = match &mut self.lifetime_elision_kind {
-            &mut LifetimeElisionKind::NewGenericLifetime { bound_type, parent, .. } => {
+            &mut LifetimeElisionKind::NewGenericLifetime {
+                bound_type,
+                parent,
+                ref mut lifetimes,
+                ..
+            } => {
                 let name = Name::anon_lifetime();
-                let lifetimes = self.lifetime_arena.as_mut().unwrap();
-                let parent = parent.unwrap();
                 let lifetime = LifetimeParamData { name, bound_type };
                 let param_id = LifetimeParamId { parent, local_id: lifetimes.alloc(lifetime) };
                 LifetimeRef::Param(param_id)
