@@ -8,8 +8,8 @@ use rustc_next_trait_solver::{
     solve::{GoalEvaluation, GoalStalledOn, HasChanged, SolverDelegateEvalExt},
 };
 use rustc_type_ir::{
-    Interner, TypeSuperVisitable, TypeVisitable, TypeVisitableExt, TypeVisitor,
-    inherent::IntoKind,
+    InferTy, Interner, TyVid, TypeSuperVisitable, TypeVisitable, TypeVisitableExt, TypeVisitor,
+    inherent::{GenericArg as _, IntoKind},
     solve::{Certainty, NoSolution},
 };
 
@@ -76,6 +76,13 @@ impl<'db> ObligationStorage<'db> {
             self.pending.iter().map(|(o, _)| o.clone()).collect();
         obligations.extend(self.overflowed.iter().cloned());
         obligations
+    }
+
+    fn clone_pending_filtered<F>(&self, f: F) -> PredicateObligations<'db>
+    where
+        F: FnMut(&&(PredicateObligation<'db>, Option<GoalStalledOn<DbInterner<'db>>>)) -> bool,
+    {
+        self.pending.iter().filter(f).map(|(o, _)| o.clone()).collect()
     }
 
     fn drain_pending<'this, 'cond>(
@@ -237,6 +244,32 @@ impl<'db> FulfillmentCtxt<'db> {
 
     pub(crate) fn pending_obligations(&self) -> PredicateObligations<'db> {
         self.obligations.clone_pending()
+    }
+
+    pub(crate) fn pending_obligations_potentially_referencing_sub_root(
+        &self,
+        infcx: &InferCtxt<'db>,
+        vid: TyVid,
+    ) -> PredicateObligations<'db> {
+        self.obligations.clone_pending_filtered(|(_, stalled_on)| {
+            let Some(stalled_on) = stalled_on else { return true };
+            // Don't reuse the sub-unification roots cached on `stalled_on`:
+            // a later sub-unification merge can have changed which root
+            // each stalled var belongs to, so the cached info can be stale.
+            // Walk `stalled_vars` and recompute the current root instead.
+            //
+            // Conservative here: if a stalled var no longer resolves to an
+            // infer var, some unification happened, so the goal is no longer
+            // stalled. Include it to be re-evaluated downstream.
+            stalled_on.stalled_vars.iter().filter_map(|arg| arg.as_type()).any(|ty| {
+                match infcx.shallow_resolve(ty).kind() {
+                    TyKind::Infer(InferTy::TyVar(tv)) => {
+                        infcx.sub_unification_table_root_var(tv) == vid
+                    }
+                    _ => true,
+                }
+            })
+        })
     }
 
     pub(crate) fn drain_stalled_obligations_for_coroutines(

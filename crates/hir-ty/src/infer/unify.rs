@@ -5,26 +5,26 @@ use std::fmt;
 use base_db::Crate;
 use hir_def::{GenericParamId, TraitId};
 use rustc_type_ir::{
-    TyVid, TypeFoldable, TypeVisitableExt,
+    InferTy, TyVid, TypeFoldable, TypeVisitableExt,
     inherent::{Const as _, GenericArg as _, IntoKind, Ty as _},
     solve::Certainty,
 };
-use smallvec::SmallVec;
 use thin_vec::ThinVec;
+use tracing::debug;
 
 use crate::{
     InferBodyId, InferenceDiagnostic, Span,
     db::HirDatabase,
     next_solver::{
-        Canonical, ClauseKind, Const, ConstKind, DbInterner, ErrorGuaranteed, GenericArg,
-        GenericArgs, ParamEnv, Predicate, PredicateKind, Region, SolverDefId, Term, TraitRef, Ty,
-        TyKind, TypingMode,
+        AliasTermKind, Canonical, ClauseKind, Const, ConstKind, DbInterner, ErrorGuaranteed,
+        GenericArg, GenericArgs, ParamEnv, Predicate, PredicateKind, Region, SolverDefId, Term,
+        TraitRef, Ty, TyKind, TypingMode,
         fulfill::{FulfillmentCtxt, NextSolverError},
         infer::{
             DbInternerInferExt, InferCtxt, InferOk,
             at::At,
             snapshot::CombinedSnapshot,
-            traits::{Obligation, ObligationCause, PredicateObligation},
+            traits::{Obligation, ObligationCause, PredicateObligation, PredicateObligations},
         },
         inspect::{InspectConfig, InspectGoal, ProofTreeVisitor},
         obligation_ctxt::ObligationCtxt,
@@ -52,9 +52,14 @@ struct NestedObligationsForSelfTy<'a, 'db> {
     ctx: &'a InferenceTable<'db>,
     self_ty: TyVid,
     root_cause: &'a ObligationCause,
-    obligations_for_self_ty: &'a mut SmallVec<[Obligation<'db, Predicate<'db>>; 4]>,
+    obligations_for_self_ty: &'a mut PredicateObligations<'db>,
     subtyping: UseSubtyping,
 }
+
+/// Using an intentionally low depth to minimize the chance of future
+/// breaking changes in case we adapt the approach later on. This also
+/// avoids any hangs for exponentially growing proof trees.
+const MAX_DEPTH_FOR_OBLIGATIONS_VISITORS: usize = 5;
 
 impl<'a, 'db> ProofTreeVisitor<'db> for NestedObligationsForSelfTy<'a, 'db> {
     type Result = ();
@@ -64,10 +69,7 @@ impl<'a, 'db> ProofTreeVisitor<'db> for NestedObligationsForSelfTy<'a, 'db> {
     }
 
     fn config(&self) -> InspectConfig {
-        // Using an intentionally low depth to minimize the chance of future
-        // breaking changes in case we adapt the approach later on. This also
-        // avoids any hangs for exponentially growing proof trees.
-        InspectConfig { max_depth: 5 }
+        InspectConfig { max_depth: MAX_DEPTH_FOR_OBLIGATIONS_VISITORS }
     }
 
     fn visit_goal(&mut self, inspect_goal: &InspectGoal<'_, 'db>) {
@@ -77,11 +79,23 @@ impl<'a, 'db> ProofTreeVisitor<'db> for NestedObligationsForSelfTy<'a, 'db> {
             return;
         }
 
-        let db = self.ctx.interner();
+        // We don't care about any pending goals which don't actually
+        // use the self type.
+        if !inspect_goal
+            .orig_values()
+            .iter()
+            .filter_map(|arg| arg.as_type())
+            .any(|ty| self.ctx.type_matches_expected_vid(ty, self.self_ty, self.subtyping))
+        {
+            debug!(goal = ?inspect_goal.goal(), "goal does not mention self type");
+            return;
+        }
+
+        let interner = self.ctx.interner();
         let goal = inspect_goal.goal();
         if self.ctx.predicate_has_self_ty(goal.predicate, self.self_ty, self.subtyping) {
             self.obligations_for_self_ty.push(Obligation::new(
-                db,
+                interner,
                 *self.root_cause,
                 goal.param_env,
                 goal.predicate,
@@ -210,9 +224,21 @@ impl<'db> InferenceTable<'db> {
         &self,
         self_ty: TyVid,
         subtyping: UseSubtyping,
-    ) -> SmallVec<[Obligation<'db, Predicate<'db>>; 4]> {
-        let obligations = self.fulfillment_cx.pending_obligations();
-        let mut obligations_for_self_ty = SmallVec::new();
+    ) -> PredicateObligations<'db> {
+        // We only look at obligations which may reference the self type.
+        // This lookup uses the `sub_root` instead of the inference variable
+        // itself as that's slightly nicer to implement. It shouldn't really
+        // matter.
+        //
+        // This is really impactful when typechecking functions with a lot of
+        // stalled obligations, e.g. in the `wg-grammar` benchmark.
+        let sub_root_var = self.infer_ctxt.sub_unification_table_root_var(self_ty);
+        let obligations = self
+            .fulfillment_cx
+            .pending_obligations_potentially_referencing_sub_root(&self.infer_ctxt, sub_root_var);
+        debug!(?obligations);
+
+        let mut obligations_for_self_ty = PredicateObligations::new();
         for obligation in obligations {
             let mut visitor = NestedObligationsForSelfTy {
                 ctx: self,
@@ -227,7 +253,8 @@ impl<'db> InferenceTable<'db> {
         }
 
         obligations_for_self_ty.retain_mut(|obligation| {
-            obligation.predicate = self.infer_ctxt.resolve_vars_if_possible(obligation.predicate);
+            obligation.predicate =
+                self.infer_ctxt.deeply_resolve_ignoring_regions(obligation.predicate);
             !obligation.predicate.has_placeholders()
         });
         obligations_for_self_ty
@@ -241,13 +268,18 @@ impl<'db> InferenceTable<'db> {
     ) -> bool {
         match predicate.kind().skip_binder() {
             PredicateKind::Clause(ClauseKind::Trait(data)) => {
-                self.type_matches_expected_vid(expected_vid, data.self_ty(), subtyping)
+                self.type_matches_expected_vid(data.self_ty(), expected_vid, subtyping)
             }
-            PredicateKind::Clause(ClauseKind::Projection(data)) => self.type_matches_expected_vid(
-                expected_vid,
-                data.projection_term.self_ty(),
-                subtyping,
-            ),
+            PredicateKind::Clause(ClauseKind::Projection(data)) => {
+                if matches!(
+                    data.projection_term.kind,
+                    AliasTermKind::ProjectionConst { .. } | AliasTermKind::ProjectionTy { .. }
+                ) {
+                    self.type_matches_expected_vid(data.self_ty(), expected_vid, subtyping)
+                } else {
+                    false
+                }
+            }
             PredicateKind::Clause(ClauseKind::ConstArgHasType(..))
             | PredicateKind::Subtype(..)
             | PredicateKind::Coerce(..)
@@ -267,14 +299,15 @@ impl<'db> InferenceTable<'db> {
 
     fn type_matches_expected_vid(
         &self,
-        expected_vid: TyVid,
         ty: Ty<'db>,
+        expected_vid: TyVid,
         subtyping: UseSubtyping,
     ) -> bool {
         let ty = self.shallow_resolve(ty);
+        debug!(?ty);
 
         match ty.kind() {
-            TyKind::Infer(rustc_type_ir::TyVar(found_vid)) => match subtyping {
+            TyKind::Infer(InferTy::TyVar(found_vid)) => match subtyping {
                 UseSubtyping::No => {
                     self.infer_ctxt.root_var(expected_vid) == self.infer_ctxt.root_var(found_vid)
                 }

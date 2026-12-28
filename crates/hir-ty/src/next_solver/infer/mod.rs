@@ -915,6 +915,23 @@ impl<'db> InferCtxt<'db> {
         }
     }
 
+    /// If a type/const variable has not (yet) been unified, it is left as is.
+    ///
+    /// This is an idempotent operation that does not affect inference state in any way,
+    /// which means it's safe to call this function at will.
+    ///
+    /// Region variables are unaffected.
+    pub fn deeply_resolve_ignoring_regions<T>(&self, value: T) -> T
+    where
+        T: TypeFoldable<DbInterner<'db>>,
+    {
+        if !value.has_non_region_infer() {
+            return value;
+        }
+        let mut r = resolve::DeepResolverIgnoringRegions::new(self);
+        value.fold_with(&mut r)
+    }
+
     /// If `vid` resolves to a type, return that type. Otherwise return the root variable id for `vid`.
     pub fn shallow_resolve_ty_var_or_get_root(&self, vid: TyVid) -> Result<Ty<'db>, TyVid> {
         let (root, value) = self.inner.borrow_mut().type_variables().probe_with_root_vid(vid);

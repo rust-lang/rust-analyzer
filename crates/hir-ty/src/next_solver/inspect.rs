@@ -329,6 +329,10 @@ impl<'a, 'db> InspectGoal<'a, 'db> {
         self.depth
     }
 
+    pub(crate) fn orig_values(&self) -> &[GenericArg<'db>] {
+        &self.orig_values
+    }
+
     fn candidates_recur(
         &'a self,
         candidates: &mut Vec<InspectCandidate<'a, 'db>>,
