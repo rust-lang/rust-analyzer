@@ -28,7 +28,7 @@
         }
     },
     "engines": {
-        "vscode": "^1.144.0"
+        "vscode": "^1.143.0"
     },
     "enabledApiProposals": [],
     "extensionKind": [
@@ -63,7 +63,7 @@
         "@tsconfig/strictest": "^2.0.5",
         "@types/lodash": "^4.17.27",
         "@types/node": "~24.19.2",
-        "@types/vscode": "~1.144.0",
+        "@types/vscode": "~1.140.0",
         "@typescript-eslint/eslint-plugin": "^8.25.0",
         "@typescript-eslint/parser": "^8.25.0",
         "@vscode/test-electron": "^3.1.0",
