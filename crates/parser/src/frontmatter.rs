@@ -80,7 +80,13 @@ impl<'s> ScriptSource<'s> {
                     raw.len()..raw.len(),
                 ).push_visible_span(open_start..open_end));
             }
-            _ => {}
+            _ if u8::try_from(fence_length).is_err() => {
+                  return Err(FrontmatterError::new(
+                       "frontmatter fence too long; expected at most 255".to_owned(),
+                            open_start..open_end,
+                    ));
+            }
+          _ => {}
         }
         source.open = Some(open_start..open_end);
         let Some(info_nl) = input.find_slice("\n") else {
