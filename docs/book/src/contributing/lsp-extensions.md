@@ -1,5 +1,5 @@
 <!---
-lsp/ext.rs hash: 99e704e0b058c690
+lsp/ext.rs hash: e88fcb21364c77f1
 
 If you need to change the above hash to make the test pass, please check if you
 need to adjust this doc as well and ping this issue:
@@ -32,9 +32,9 @@ For this reason, we ask that `initializationOptions` contains the configuration,
 
 If a language client does not know about `rust-analyzer`'s configuration options it can get sensible defaults by doing any of the following:
 
-* Not sending `initializationOptions`
-* Sending `"initializationOptions": null`
-* Sending `"initializationOptions": {}`
+- Not sending `initializationOptions`
+- Sending `"initializationOptions": null`
+- Sending `"initializationOptions": {}`
 
 ## Snippet `TextEdit`
 
@@ -46,15 +46,15 @@ If this capability is set, `WorkspaceEdit`s returned from `codeAction` requests 
 
 ```typescript
 interface SnippetTextEdit extends TextEdit {
-    insertTextFormat?: InsertTextFormat;
-    annotationId?: ChangeAnnotationIdentifier;
+  insertTextFormat?: InsertTextFormat;
+  annotationId?: ChangeAnnotationIdentifier;
 }
 ```
 
 ```typescript
 export interface TextDocumentEdit {
-    textDocument: OptionalVersionedTextDocumentIdentifier;
-    edits: (TextEdit | SnippetTextEdit)[];
+  textDocument: OptionalVersionedTextDocumentIdentifier;
+  edits: (TextEdit | SnippetTextEdit)[];
 }
 ```
 
@@ -68,8 +68,8 @@ Any additional `TextDocumentEdit`s will only have edits which are `InsertTextFor
 
 ### Unresolved Questions
 
-* Where exactly are `SnippetTextEdit`s allowed (only in code actions at the moment)?
-* Can snippets span multiple files (so far, no)?
+- Where exactly are `SnippetTextEdit`s allowed (only in code actions at the moment)?
+- Can snippets span multiple files (so far, no)?
 
 ## `CodeAction` Groups
 
@@ -115,8 +115,8 @@ Invoking code action at this position will yield two code actions for importing 
 
 ### Unresolved Questions
 
-* Is a fixed two-level structure enough?
-* Should we devise a general way to encode custom interaction protocols for GUI refactorings?
+- Is a fixed two-level structure enough?
+- Should we devise a general way to encode custom interaction protocols for GUI refactorings?
 
 ## Parent Module
 
@@ -146,7 +146,7 @@ mod foo;
 
 ### Unresolved Question
 
-* An alternative would be to use a more general "gotoSuper" request, which would work for super methods, super classes and super modules.
+- An alternative would be to use a more general "gotoSuper" request, which would work for super methods, super classes and super modules.
   This is the approach IntelliJ Rust is taking.
   However, experience shows that super module (which generally has a feeling of navigation between files) should be separate.
   If you want super module, but the cursor happens to be inside an overridden function, the behavior with single "gotoSuper" request is surprising.
@@ -165,10 +165,10 @@ This request is sent from client to server to handle "Join Lines" editor action.
 
 ```typescript
 interface JoinLinesParams {
-    textDocument: TextDocumentIdentifier,
-    /// Currently active selections/cursor offsets.
-    /// This is an array to support multiple cursors.
-    ranges: Range[],
+  textDocument: TextDocumentIdentifier;
+  /// Currently active selections/cursor offsets.
+  /// This is an array to support multiple cursors.
+  ranges: Range[];
 }
 ```
 
@@ -194,7 +194,7 @@ fn main() {
 
 ### Unresolved Question
 
-* What is the position of the cursor after `joinLines`?
+- What is the position of the cursor after `joinLines`?
   Currently, this is left to editor's discretion, but it might be useful to specify on the server via snippets.
   However, it then becomes unclear how it works with multi cursor.
 
@@ -243,13 +243,13 @@ As proper cursor positioning is raison d'être for `onEnter`, it uses `SnippetTe
 
 ### Unresolved Question
 
-* How to deal with synchronicity of the request?
+- How to deal with synchronicity of the request?
   One option is to require the client to block until the server returns the response.
   Another option is to do a operational transforms style merging of edits from client and server.
   A third option is to do a record-replay: client applies heuristic on enter immediately, then applies all user's keypresses.
   When the server is ready with the response, the client rollbacks all the changes and applies the recorded actions on top of the correct response.
-* How to deal with multiple carets?
-* Should we extend this to arbitrary typed events and not just `onEnter`?
+- How to deal with multiple carets?
+- Should we extend this to arbitrary typed events and not just `onEnter`?
 
 ## Structural Search Replace (SSR)
 
@@ -263,25 +263,25 @@ This request is sent from client to server to handle structural search replace -
 
 ```typescript
 interface SsrParams {
-    /// Search query.
-    /// The specific syntax is specified outside of the protocol.
-    query: string,
-    /// If true, only check the syntax of the query and don't compute the actual edit.
-    parseOnly: boolean,
-    /// The current text document. This and `position` will be used to determine in what scope
-    /// paths in `query` should be resolved.
-    textDocument: TextDocumentIdentifier;
-    /// Position where SSR was invoked.
-    position: Position;
-    /// Current selections. Search/replace will be restricted to these if non-empty.
-    selections: Range[];
+  /// Search query.
+  /// The specific syntax is specified outside of the protocol.
+  query: string;
+  /// If true, only check the syntax of the query and don't compute the actual edit.
+  parseOnly: boolean;
+  /// The current text document. This and `position` will be used to determine in what scope
+  /// paths in `query` should be resolved.
+  textDocument: TextDocumentIdentifier;
+  /// Position where SSR was invoked.
+  position: Position;
+  /// Current selections. Search/replace will be restricted to these if non-empty.
+  selections: Range[];
 }
 ```
 
 **Response:**
 
 ```typescript
-WorkspaceEdit
+WorkspaceEdit;
 ```
 
 ### Example
@@ -290,8 +290,8 @@ SSR with query `foo($a, $b) ==>> ($a).foo($b)` will transform, eg `foo(y + 5, z)
 
 ### Unresolved Question
 
-* Probably needs search without replace mode
-* Needs a way to limit the scope to certain files.
+- Probably needs search without replace mode
+- Needs a way to limit the scope to certain files.
 
 ## Matching Brace
 
@@ -307,16 +307,16 @@ This request is sent from client to server to handle "Matching Brace" editor act
 
 ```typescript
 interface MatchingBraceParams {
-    textDocument: TextDocumentIdentifier,
-    /// Position for each cursor
-    positions: Position[],
+  textDocument: TextDocumentIdentifier;
+  /// Position for each cursor
+  positions: Position[];
 }
 ```
 
 **Response:**
 
 ```typescript
-Position[]
+Position[2][]
 ```
 
 ### Example
@@ -334,9 +334,9 @@ Moreover, it would be cool if editors didn't need to implement even basic langua
 
 ### Unresolved Question
 
-* Should we return a nested brace structure, to allow [paredit](https://paredit.org/)-like actions of jump *out* of the current brace pair?
+- Should we return a nested brace structure, to allow [paredit](https://paredit.org/)-like actions of jump _out_ of the current brace pair?
   This is how `SelectionRange` request works.
-* Alternatively, should we perhaps flag certain `SelectionRange`s as being brace pairs?
+- Alternatively, should we perhaps flag certain `SelectionRange`s as being brace pairs?
 
 ## Runnables
 
@@ -352,9 +352,9 @@ This request is sent from client to server to get the list of things that can be
 
 ```typescript
 interface RunnablesParams {
-    textDocument: TextDocumentIdentifier;
-    /// If null, compute runnables for the whole file.
-    position?: Position;
+  textDocument: TextDocumentIdentifier;
+  /// If null, compute runnables for the whole file.
+  position?: Position;
 }
 ```
 
@@ -362,13 +362,13 @@ interface RunnablesParams {
 
 ```typescript
 interface Runnable {
-    label: string;
-    /// If this Runnable is associated with a specific function/module, etc., the location of this item
-    location?: LocationLink;
-    /// Running things is necessary technology specific, `kind` needs to be advertised via server capabilities,
-    // the type of `args` is specific to `kind`. The actual running is handled by the client.
-    kind: string;
-    args: any;
+  label: string;
+  /// If this Runnable is associated with a specific function/module, etc., the location of this item
+  location?: LocationLink;
+  /// Running things is necessary technology specific, `kind` needs to be advertised via server capabilities,
+  // the type of `args` is specific to `kind`. The actual running is handled by the client.
+  kind: string;
+  args: any;
 }
 ```
 
@@ -434,9 +434,9 @@ server to the client.
 
 ```typescript
 interface DiscoverTestParams {
-    // The test that we need to resolve its children. If not present,
-    // the response should return top level tests.
-    testId?: string | undefined;
+  // The test that we need to resolve its children. If not present,
+  // the response should return top level tests.
+  testId?: string | undefined;
 }
 ```
 
@@ -444,43 +444,43 @@ interface DiscoverTestParams {
 
 ```typescript
 interface TestItem {
-    // A unique identifier for the test
-    id: string;
-    // The file containing this test
-    textDocument?: lc.TextDocumentIdentifier | undefined;
-    // The range in the file containing this test
-    range?: lc.Range | undefined;
-    // A human readable name for this test
-    label: string;
-    // The kind of this test item. Based on the kind,
-    // an icon is chosen by the editor.
-    kind: "package" | "module" | "test";
-    // True if this test may have children not available eagerly
-    canResolveChildren: boolean;
-    // The id of the parent test in the test tree. If not present, this test
-    // is a top level test.
-    parent?: string | undefined;
-    // The information useful for running the test. The client can use `runTest`
-    // request for simple execution, but for more complex execution forms
-    // like debugging, this field is useful.
-    // Note that this field includes some information about label and location as well, but
-    // those exist just for keeping things in sync with other methods of running runnables
-    // (for example using one consistent name in the vscode's launch.json) so for any purpose
-    // other than running tests this field should not be used.
-    runnable?: Runnable | undefined;
-};
+  // A unique identifier for the test
+  id: string;
+  // The file containing this test
+  textDocument?: lc.TextDocumentIdentifier | undefined;
+  // The range in the file containing this test
+  range?: lc.Range | undefined;
+  // A human readable name for this test
+  label: string;
+  // The kind of this test item. Based on the kind,
+  // an icon is chosen by the editor.
+  kind: "package" | "module" | "test";
+  // True if this test may have children not available eagerly
+  canResolveChildren: boolean;
+  // The id of the parent test in the test tree. If not present, this test
+  // is a top level test.
+  parent?: string | undefined;
+  // The information useful for running the test. The client can use `runTest`
+  // request for simple execution, but for more complex execution forms
+  // like debugging, this field is useful.
+  // Note that this field includes some information about label and location as well, but
+  // those exist just for keeping things in sync with other methods of running runnables
+  // (for example using one consistent name in the vscode's launch.json) so for any purpose
+  // other than running tests this field should not be used.
+  runnable?: Runnable | undefined;
+}
 
 interface DiscoverTestResults {
-    // The discovered tests.
-    tests: TestItem[];
-    // For each test whose id is in this list, the response
-    // contains all tests that are children of this test, and
-    // client should remove old tests not included in the response.
-    scope: string[] | undefined;
-    // For each file whose uri is in this list, the response
-    // contains all tests that are located in this file, and
-    // client should remove old tests not included in the response.
-    scopeFile: lc.TextDocumentIdentifier[] | undefined;
+  // The discovered tests.
+  tests: TestItem[];
+  // For each test whose id is in this list, the response
+  // contains all tests that are children of this test, and
+  // client should remove old tests not included in the response.
+  scope: string[] | undefined;
+  // For each file whose uri is in this list, the response
+  // contains all tests that are located in this file, and
+  // client should remove old tests not included in the response.
+  scopeFile: lc.TextDocumentIdentifier[] | undefined;
 }
 ```
 
@@ -498,14 +498,14 @@ the same as the one in `experimental/discoverTest` response.
 
 ```typescript
 interface RunTestParams {
-    // Id of the tests to be run. If a test is included, all of its children are included implicitly. If
-    // this property is undefined, then the server should simply run all tests.
-    include?: string[] | undefined;
-    // An array of test ids the user has marked as excluded from the test included in this run; exclusions
-    // should apply after inclusions.
-    // May be omitted if no exclusions were requested. Server should not run excluded tests or
-    // any children of excluded tests.
-    exclude?: string[] | undefined;
+  // Id of the tests to be run. If a test is included, all of its children are included implicitly. If
+  // this property is undefined, then the server should simply run all tests.
+  include?: string[] | undefined;
+  // An array of test ids the user has marked as excluded from the test included in this run; exclusions
+  // should apply after inclusions.
+  // May be omitted if no exclusions were requested. Server should not run excluded tests or
+  // any children of excluded tests.
+  exclude?: string[] | undefined;
 }
 ```
 
@@ -532,20 +532,21 @@ a `experimental/endRunTest` when it is done.
 **Notification:** `ChangeTestStateParams`
 
 ```typescript
-type TestState = { tag: "passed" }
-    | {
-        tag: "failed";
-        // The standard error of the test, containing the panic message. Clients should
-        // render it similar to a terminal, and e.g. handle ansi colors.
-        message: string;
+type TestState =
+  | { tag: "passed" }
+  | {
+      tag: "failed";
+      // The standard error of the test, containing the panic message. Clients should
+      // render it similar to a terminal, and e.g. handle ansi colors.
+      message: string;
     }
-    | { tag: "started" }
-    | { tag: "enqueued" }
-    | { tag: "skipped" };
+  | { tag: "started" }
+  | { tag: "enqueued" }
+  | { tag: "skipped" };
 
 interface ChangeTestStateParams {
-    testId: string;
-    state: TestState;
+  testId: string;
+  state: TestState;
 }
 ```
 
@@ -574,8 +575,8 @@ If this capability is set, the `Open External Documentation` request returned fr
 
 ```typescript
 interface ExternalDocsResponse {
-    web?: string;
-    local?: string;
+  web?: string;
+  local?: string;
 }
 ```
 
@@ -587,8 +588,8 @@ interface ExternalDocsResponse {
 
 ```typescript
 interface AnalyzerStatusParams {
-    /// If specified, show dependencies of the current file.
-    textDocument?: TextDocumentIdentifier;
+  /// If specified, show dependencies of the current file.
+  textDocument?: TextDocumentIdentifier;
 }
 ```
 
@@ -626,27 +627,27 @@ Rebuilds build scripts and proc-macros, and runs the build scripts to reseed the
 
 ```typescript
 interface ServerStatusParams {
-    /// `ok` means that the server is completely functional.
-    ///
-    /// `warning` means that the server is partially functional.
-    /// It can answer correctly to most requests, but some results
-    /// might be wrong due to, for example, some missing dependencies.
-    ///
-    /// `error` means that the server is not functional. For example,
-    /// there's a fatal build configuration problem. The server might
-    /// still give correct answers to simple requests, but most results
-    /// will be incomplete or wrong.
-    health: "ok" | "warning" | "error",
-    /// Is there any pending background work which might change the status?
-    /// For example, are dependencies being downloaded?
-    quiescent: boolean,
-    /// Explanatory message to show on hover.
-    message?: string,
+  /// `ok` means that the server is completely functional.
+  ///
+  /// `warning` means that the server is partially functional.
+  /// It can answer correctly to most requests, but some results
+  /// might be wrong due to, for example, some missing dependencies.
+  ///
+  /// `error` means that the server is not functional. For example,
+  /// there's a fatal build configuration problem. The server might
+  /// still give correct answers to simple requests, but most results
+  /// will be incomplete or wrong.
+  health: "ok" | "warning" | "error";
+  /// Is there any pending background work which might change the status?
+  /// For example, are dependencies being downloaded?
+  quiescent: boolean;
+  /// Explanatory message to show on hover.
+  message?: string;
 }
 ```
 
 This notification is sent from server to client.
-The client can use it to display *persistent* status to the user (in the mode line).
+The client can use it to display _persistent_ status to the user (in the mode line).
 It is similar to the `showMessage`, but is intended for status rather than point-in-time events.
 
 Note that this functionality is intended primarily to inform the end user about the state of the server.
@@ -663,9 +664,9 @@ The flycheck/checkOnSave feature can be controlled via notifications sent by the
 
 ```typescript
 interface RunFlycheckParams {
-    /// The text document whose cargo workspace flycheck process should be started.
-    /// If the document is null or does not belong to a cargo workspace all flycheck processes will be started.
-    textDocument: lc.TextDocumentIdentifier | null;
+  /// The text document whose cargo workspace flycheck process should be started.
+  /// If the document is null or does not belong to a cargo workspace all flycheck processes will be started.
+  textDocument: lc.TextDocumentIdentifier | null;
 }
 ```
 
@@ -699,7 +700,7 @@ Cancels all running flycheck processes.
 
 ```typescript
 interface ViewSyntaxTreeParams {
-    textDocument: TextDocumentIdentifier,
+  textDocument: TextDocumentIdentifier;
 }
 ```
 
@@ -772,7 +773,7 @@ This is for debugging file sync problems.
 
 ```typescript
 interface ViewItemTreeParams {
-    textDocument: TextDocumentIdentifier,
+  textDocument: TextDocumentIdentifier;
 }
 ```
 
@@ -788,7 +789,7 @@ Returns a textual representation of the `ItemTree` of the currently open file, f
 
 ```typescript
 interface ViewCrateGraphParams {
-    full: boolean,
+  full: boolean;
 }
 ```
 
@@ -806,8 +807,8 @@ If `full` is `true`, the graph includes non-workspace crates (crates.io dependen
 
 ```typescript
 interface ExpandMacroParams {
-    textDocument: TextDocumentIdentifier,
-    position: Position,
+  textDocument: TextDocumentIdentifier;
+  position: Position;
 }
 ```
 
@@ -815,8 +816,8 @@ interface ExpandMacroParams {
 
 ```typescript
 interface ExpandedMacro {
-    name: string,
-    expansion: string,
+  name: string;
+  expansion: string;
 }
 ```
 
@@ -899,7 +900,7 @@ This request is sent from client to server to get the list of tests for the spec
 
 ```typescript
 interface TestInfo {
-    runnable: Runnable;
+  runnable: Runnable;
 }
 ```
 
@@ -914,8 +915,8 @@ The primary use-case is to use the hover request to show the type of the express
 
 ```typescript
 interface HoverParams extends WorkDoneProgressParams {
-    textDocument: TextDocumentIdentifier;
-    position: Range | Position;
+  textDocument: TextDocumentIdentifier;
+  position: Range | Position;
 }
 ```
 
@@ -945,14 +946,14 @@ This request is sent from client to server to move item under cursor or selectio
 
 ```typescript
 export interface MoveItemParams {
-    textDocument: TextDocumentIdentifier,
-    range: Range,
-    direction: Direction
+  textDocument: TextDocumentIdentifier;
+  range: Range;
+  direction: Direction;
 }
 
 export const enum Direction {
-    Up = "Up",
-    Down = "Down"
+  Up = "Up",
+  Down = "Down",
 }
 ```
 
@@ -1003,10 +1004,10 @@ This extensions allows the client to communicate this info.
 
 ```typescript
 export interface ClientCommandOptions {
-    /**
-     * The commands to be executed on the client
-     */
-    commands: string[];
+  /**
+   * The commands to be executed on the client
+   */
+  commands: string[];
 }
 ```
 
@@ -1051,11 +1052,11 @@ export interface FetchDependencyListParams {}
 
 ```typescript
 export interface FetchDependencyListResult {
-    crates: {
-        name: string;
-        version: string;
-        path: string;
-    }[];
+  crates: {
+    name: string;
+    version: string;
+    path: string;
+  }[];
 }
 ```
 
@@ -1102,6 +1103,6 @@ Generic Types do not give anything because they are incomplete. Fully specified 
 
 ### Unresolved questions
 
-* How should enums/unions be represented? currently they do not produce any children because they have multiple distinct sets of children.
-* Should niches be represented? currently they are not reported.
-* A visual representation of the memory layout is not specified, see the provided implementation for an example, however it may not translate well to terminal based editors or other such things.
+- How should enums/unions be represented? currently they do not produce any children because they have multiple distinct sets of children.
+- Should niches be represented? currently they are not reported.
+- A visual representation of the memory layout is not specified, see the provided implementation for an example, however it may not translate well to terminal based editors or other such things.
