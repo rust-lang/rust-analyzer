@@ -1020,6 +1020,93 @@ fn main() {
     );
 }
 
+// A is a virtual workspace with an out-of-tree member. B depends on A's library.
+fn flycheck_project(check_on_save: bool) -> RatomlTest {
+    RatomlTest::new(
+        vec![
+            r#"//- /b/rust-analyzer.toml
+checkOnSave = true
+check.ignore = []
+check.extraEnv = { CHECK_NAME = "before" }
+"#,
+            r#"//- /$$CONFIG_DIR$$/rust-analyzer.toml
+check.overrideCommand = [
+    "rustc", "--error-format=json", "--crate-type=lib", "--emit=metadata", "{saved_file}",
+]
+check.ignore = ["unused_variables"]
+"#,
+            "//- /a/Cargo.toml\nworkspace.members = ['member', '../sibling']",
+            r#"//- /a/rust-analyzer.toml
+check.workspace = false
+check.overrideCommand = [
+    "rustc", "--error-format=json", "--crate-type=lib", "--emit=metadata",
+    "--cfg", "from_a", "{saved_file}",
+]
+"#,
+            "//- /a/member/Cargo.toml\npackage.name = 'member'",
+            "//- /a/member/src/main.rs\nfn main() {}",
+            "//- /a/member/src/lib.rs\npub fn f() {}",
+            "//- /sibling/Cargo.toml\npackage = { name = 'sibling', workspace = '../a' }",
+            "//- /sibling/src/lib.rs\npub fn f() {}",
+            r#"//- /b/Cargo.toml
+package.name = "b"
+dependencies.member = { path = "../a/member" }
+"#,
+            "//- /b/src/lib.rs\npub fn g() { member::f(); }",
+        ],
+        vec!["a", "b"],
+        // The helper opens edited TOML as Rust. Only collect diagnostics from Flycheck.
+        Some(json!({ "checkOnSave": check_on_save, "diagnostics": { "enable": false } })),
+    )
+}
+
+fn expect_flycheck(server: &Server, path: &str, code: &str, expected: &str) {
+    server.write_file_and_save(path, code.to_owned());
+    let diagnostics = server.wait_for_diagnostics().diagnostics;
+    assert!(
+        diagnostics.iter().any(|d| {
+            matches!(&d.message, lsp_types::Message::String(s) if s.contains(expected))
+        }),
+        "expected {expected:?}, got {diagnostics:?}",
+    );
+}
+
+#[test]
+fn flycheck_workspace_command() {
+    if skip_slow_tests() {
+        return;
+    }
+    for path in ["a/member/src/main.rs", "sibling/src/lib.rs"] {
+        let project = flycheck_project(true);
+        let code = r#"#[cfg(from_a)] compile_error!("workspace command");"#;
+        expect_flycheck(&project.server, path, code, "workspace command");
+    }
+}
+
+#[test]
+fn flycheck_dependent_workspace() {
+    if skip_slow_tests() {
+        return;
+    }
+    // Only B reports this lint, whether A checks its package or skips the save.
+    for check_on_save in [true, false] {
+        let project = flycheck_project(check_on_save);
+        let code = "pub fn f() { #[cfg(not(from_a))] let x = 1; }";
+        expect_flycheck(&project.server, "a/member/src/lib.rs", code, "unused variable");
+    }
+}
+
+#[test]
+fn flycheck_reload() {
+    if skip_slow_tests() {
+        return;
+    }
+    let mut project = flycheck_project(true);
+    project.edit(0, r#"check.extraEnv = { CHECK_NAME = "after" }"#.to_owned());
+    let code = r#"compile_error!(env!("CHECK_NAME"));"#;
+    expect_flycheck(&project.server, "b/src/lib.rs", code, "after");
+}
+
 #[test]
 fn ratoml_virtual_workspace() {
     if skip_slow_tests() {

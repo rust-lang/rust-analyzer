@@ -19,7 +19,7 @@ use vfs::{AbsPathBuf, ChangeKind, VfsPath};
 
 use crate::{
     config::{Config, ConfigChange},
-    flycheck::{InvocationStrategy, PackageSpecifier, Target},
+    flycheck::{FlycheckHandle, InvocationStrategy, PackageSpecifier, Target},
     global_state::{FetchWorkspaceRequest, GlobalState},
     lsp::{from_proto, utils::apply_document_changes},
     lsp_ext::{self, RunFlycheckParams},
@@ -212,14 +212,12 @@ pub(crate) fn handle_did_save_text_document(
             }
         }
 
-        if !state.config.check_on_save(Some(sr)) || run_flycheck(state, vfs_path) {
-            return Ok(());
+        // A dependent workspace can opt into checks even if this file's workspace opts out.
+        if state.flycheck.iter().any(|fc| state.config.check_on_save(fc.source_root)) {
+            run_flycheck(state, vfs_path, true);
         }
-    } else if state.config.check_on_save(None) && state.config.flycheck_workspace(None) {
-        // No specific flycheck was triggered, so let's trigger all of them.
-        for flycheck in state.flycheck.iter() {
-            flycheck.restart_workspace(None);
-        }
+    } else {
+        state.restart_workspace_flychecks();
     }
 
     Ok(())
@@ -319,22 +317,19 @@ pub(crate) fn handle_did_change_watched_files(
         }
     }
 
-    if trigger_flycheck && state.config.check_on_save(None) {
-        for flycheck in state.flycheck.iter() {
-            flycheck.restart_workspace(None);
-        }
+    if trigger_flycheck {
+        state.restart_workspace_flychecks();
     }
     Ok(())
 }
 
-fn run_flycheck(state: &mut GlobalState, vfs_path: VfsPath) -> bool {
+fn run_flycheck(state: &mut GlobalState, vfs_path: VfsPath, on_save: bool) -> bool {
     let _p = tracing::info_span!("run_flycheck").entered();
 
     let file_id = state.vfs.read().0.file_id(&vfs_path);
     if let Some((file_id, vfs::FileExcluded::No)) = file_id {
         let world = state.snapshot();
         let invocation_strategy = state.config.flycheck(None).invocation_strategy();
-        let may_flycheck_workspace = state.config.flycheck_workspace(None);
 
         let task: Box<dyn FnOnce() -> ide::Cancellable<()> + Send + UnwindSafe> =
             match invocation_strategy {
@@ -357,6 +352,12 @@ fn run_flycheck(state: &mut GlobalState, vfs_path: VfsPath) -> bool {
                 InvocationStrategy::PerWorkspace => {
                     Box::new(move || {
                         let saved_file = vfs_path.as_path().map(ToOwned::to_owned);
+                        let enabled = |fc: &FlycheckHandle| {
+                            !on_save || world.config.check_on_save(fc.source_root)
+                        };
+                        let check_workspace = |fc: &FlycheckHandle| {
+                            enabled(fc) && world.config.flycheck_workspace(fc.source_root)
+                        };
                         let target = TargetSpec::for_file(&world, file_id)?.map(|it| {
                             let tgt_kind = it.target_kind();
                             let (tgt_name, root, package) = match it {
@@ -385,56 +386,33 @@ fn run_flycheck(state: &mut GlobalState, vfs_path: VfsPath) -> bool {
                             (tgt, root, package)
                         });
                         tracing::debug!(?target, "flycheck target");
-                        // we have a specific non-library target, attempt to only check that target, nothing
-                        // else will be affected
+                        // Check non-library targets, package-only workspaces and JSON projects
+                        // individually. Other workspaces may still depend on the saved file.
                         let mut package_workspace_idx = None;
-                        if let Some((target, root, package)) = target {
-                            // trigger a package check if we have a non-library target as that can't affect
-                            // anything else in the workspace OR if we're not allowed to check the workspace as
-                            // the user opted into package checks then OR if this is not cargo.
-                            let package_check_allowed = target.is_some()
-                                || !may_flycheck_workspace
-                                || matches!(package, PackageSpecifier::BuildInfo { .. });
-                            if package_check_allowed {
-                                package_workspace_idx =
-                                    world.workspaces.iter().position(|ws| match &ws.kind {
-                                        project_model::ProjectWorkspaceKind::Cargo {
-                                            cargo,
-                                            ..
-                                        }
-                                        | project_model::ProjectWorkspaceKind::DetachedFile {
-                                            cargo: Some((cargo, _, _)),
-                                            ..
-                                        } => *cargo.workspace_root() == root,
-                                        project_model::ProjectWorkspaceKind::Json(p) => {
-                                            *p.project_root() == root
-                                        }
-                                        project_model::ProjectWorkspaceKind::DetachedFile {
-                                            cargo: None,
-                                            ..
-                                        } => false,
-                                    });
-                                if let Some(idx) = package_workspace_idx {
-                                    // flycheck handles are indexed by their ID (which is the workspace index),
-                                    // but not all workspaces have flycheck enabled (e.g., JSON projects without
-                                    // a flycheck template). Find the flycheck handle by its ID.
-                                    if let Some(flycheck) =
-                                        world.flycheck.iter().find(|fc| fc.id() == idx)
-                                    {
-                                        let workspace_deps =
-                                            world.all_workspace_dependencies_for_package(&package);
-                                        flycheck.restart_for_package(
-                                            package,
-                                            target,
-                                            workspace_deps,
-                                            saved_file.clone(),
-                                        );
-                                    }
-                                }
+                        if let Some((target, root, package)) = target
+                            && let Some(fc) = world.flycheck.iter().find(|fc| *fc.root == root)
+                            && (target.is_some()
+                                || !world.config.flycheck_workspace(fc.source_root)
+                                || matches!(package, PackageSpecifier::BuildInfo { .. }))
+                        {
+                            package_workspace_idx = Some(fc.id());
+                            if enabled(fc) {
+                                let workspace_deps =
+                                    world.all_workspace_dependencies_for_package(&package);
+                                fc.restart_for_package(
+                                    package,
+                                    target,
+                                    workspace_deps,
+                                    saved_file.clone(),
+                                );
                             }
                         }
 
-                        if !may_flycheck_workspace {
+                        if !world
+                            .flycheck
+                            .iter()
+                            .any(|fc| Some(fc.id()) != package_workspace_idx && check_workspace(fc))
+                        {
                             return Ok(());
                         }
 
@@ -492,30 +470,25 @@ fn run_flycheck(state: &mut GlobalState, vfs_path: VfsPath) -> bool {
                                         ..
                                     } => false,
                                 };
-                                let is_pkg_ws = match package_workspace_idx {
-                                    Some(pkg_idx) => pkg_idx == idx,
-                                    None => false,
-                                };
-                                ws_contains_file && !is_pkg_ws
+                                ws_contains_file && Some(idx) != package_workspace_idx
                             });
 
-                        let mut workspace_check_triggered = false;
-                        // Find and trigger corresponding flychecks
-                        'flychecks: for flycheck in world.flycheck.iter() {
-                            for (id, _) in workspace_ids.clone() {
-                                if id == flycheck.id() {
-                                    workspace_check_triggered = true;
-                                    flycheck.restart_workspace(saved_file.clone());
-                                    continue 'flychecks;
-                                }
-                            }
-                        }
-
-                        // No specific flycheck was triggered, so let's trigger all of them.
-                        if !workspace_check_triggered && package_workspace_idx.is_none() {
-                            for flycheck in world.flycheck.iter() {
+                        let restart = |flycheck: &FlycheckHandle| {
+                            if check_workspace(flycheck) {
                                 flycheck.restart_workspace(saved_file.clone());
                             }
+                        };
+                        // A JSON workspace can own the file without having a Flycheck handle.
+                        // Only fall back to all workspaces if none matched the file.
+                        let mut workspace_matched = package_workspace_idx.is_some();
+                        for (id, _) in workspace_ids {
+                            workspace_matched = true;
+                            if let Some(flycheck) = world.flycheck.iter().find(|fc| fc.id() == id) {
+                                restart(flycheck);
+                            }
+                        }
+                        if !workspace_matched {
+                            world.flycheck.iter().for_each(restart);
                         }
                         Ok(())
                     })
@@ -552,13 +525,13 @@ pub(crate) fn handle_run_flycheck(
     let _p = tracing::info_span!("handle_run_flycheck").entered();
     if let Some(text_document) = params.text_document
         && let Ok(vfs_path) = from_proto::vfs_path(&text_document.uri)
-        && run_flycheck(state, vfs_path)
+        && run_flycheck(state, vfs_path, false)
     {
         return Ok(());
     }
     // No specific flycheck was triggered, so let's trigger all of them.
-    if state.config.flycheck_workspace(None) {
-        for flycheck in state.flycheck.iter() {
+    for flycheck in state.flycheck.iter() {
+        if state.config.flycheck_workspace(flycheck.source_root) {
             flycheck.restart_workspace(None);
         }
     }
