@@ -7,7 +7,7 @@ use crate::{
     db::HirDatabase,
     next_solver::{DbInterner, RegionKind, TyKind},
     test_db::TestDB,
-    tests::{check_infer, check_no_mismatches, check_types, infer},
+    tests::{check, check_infer, check_no_mismatches, check_types, infer},
 };
 
 #[test]
@@ -1026,6 +1026,29 @@ impl Foo {
     fn baz<'a, T: 'static>(&self, x: &'a T) -> Option<Bar<'a>> {
         self.bar(x)
     }
+}
+"#,
+    );
+}
+
+#[test]
+fn zst_array_and_slice_const_eval_does_not_panic() {
+    check(
+        r#"
+//- minicore: coerce_unsized
+struct Array0<const X: [(); 0]>;
+struct Array2<const X: [(); 2]>;
+struct Slice<const X: &'static [()]>;
+
+fn f() {
+    let a0: Array0<{ [] }> = Array0::<{ [(); 0] }>;
+      //^^ type: Array0<[]>
+    let a2: Array2<{ [(), ()] }> = Array2::<{ [(); 2] }>;
+      //^^ type: Array2<[(), ()]>
+    let s0: Slice<{ &[] }> = Slice::<{ &[(); 0] }>;
+      //^^ type: Slice<[]>
+    let s2: Slice<{ &[(), ()] }> = Slice::<{ &[(); 2] }>;
+      //^^ type: Slice<[(), ()]>
 }
 "#,
     );
