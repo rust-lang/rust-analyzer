@@ -5,8 +5,9 @@ use std::{
 
 use either::Either;
 use hir::{
-    ClosureStyle, DisplayTarget, EditionedFileId, GenericParam, GenericParamId, HasVisibility,
-    HirDisplay, HirDisplayError, HirWrite, InRealFile, ModuleDef, ModuleDefId, Semantics, sym,
+    ClosureStyle, Crate, DisplayTarget, EditionedFileId, GenericParam, GenericParamId, HasCrate,
+    HasVisibility, HirDisplay, HirDisplayError, HirWrite, InRealFile, ModuleDef, ModuleDefId,
+    Semantics, sym,
 };
 use ide_db::{
     FileRange, RootDatabase, famous_defs::FamousDefs, ra_fixture::RaFixtureConfig,
@@ -713,6 +714,7 @@ struct InlayHintLabelBuilder<'a, 'db> {
     last_part: String,
     resolve: bool,
     location: Option<LazyProperty<FileRange>>,
+    krate: Crate,
 }
 
 impl fmt::Write for InlayHintLabelBuilder<'_, '_> {
@@ -730,7 +732,10 @@ impl HirWrite for InlayHintLabelBuilder<'_, '_> {
             LazyProperty::Lazy
         } else {
             LazyProperty::Computed({
-                let Some(location) = ModuleDef::from(def).try_to_nav(self.sema) else { return };
+                let Some(location) = ModuleDef::from((def, self.krate.id)).try_to_nav(self.sema)
+                else {
+                    return;
+                };
                 let location = location.call_site();
                 FileRange { file_id: location.file_id, range: location.focus_or_full_range() }
             })
@@ -852,6 +857,7 @@ fn label_of_ty<'db>(
         location: None,
         result: InlayHintLabel::default(),
         resolve: config.fields_to_resolve.resolve_label_location,
+        krate: ty.krate(sema.db), // FIXME: We should use actual items krate instead of ty's
     };
     let _ =
         rec(sema, famous_defs, config.max_length, ty, &mut label_builder, config, display_target);
