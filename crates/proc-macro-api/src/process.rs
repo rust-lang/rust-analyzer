@@ -135,14 +135,11 @@ impl ProcMacroServerProcess {
         binary_server_version: impl Fn() -> String,
     ) -> io::Result<ProcMacroServerProcess> {
         const VERSION: Version = Version::new(1, 93, 0);
-        // we do `>` for nightly as this started working in the middle of the 1.93 nightly release, so we dont want to break on half of the nightlies
         let has_working_format_flag = version.map_or(false, |v| {
             if v.pre.as_str() == "nightly" { *v > VERSION } else { *v >= VERSION }
         });
 
-        let formats: &[_] = if std::env::var_os("RUST_ANALYZER_USE_POSTCARD").is_some()
-            && has_working_format_flag
-        {
+        let formats: &[_] = if has_working_format_flag {
             &[
                 Some(ProtocolFormat::BidirectionalPostcardPrototype),
                 Some(ProtocolFormat::JsonLegacy),
