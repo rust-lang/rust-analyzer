@@ -1,6 +1,11 @@
 use expect_test::expect;
+use hir_def::{HasModule, ModuleDefId};
+use test_fixture::WithFixture;
 
-use crate::tests::check;
+use crate::{
+    method_resolution::with_incoherent_inherent_impls, next_solver::SimplifiedType,
+    test_db::TestDB, tests::check,
+};
 
 use super::{check_infer, check_no_mismatches, check_types};
 
@@ -2280,4 +2285,134 @@ fn f<T>(mut o: MyOption<T>) {
 impl UnrelatedTrait for &'_ MissingType {}
 "#,
     );
+}
+
+#[test]
+fn incoherent_inherent_impl_in_current_crate() {
+    check_types(
+        r#"
+//- /lib.rs crate:foo
+#![feature(rustc_attrs)]
+#[rustc_has_incoherent_inherent_impls]
+pub struct S;
+//- /main.rs crate:main deps:foo
+#![feature(rustc_attrs)]
+impl foo::S {
+    #[rustc_allow_incoherent_impl]
+    fn func(self) -> u32 { 0 }
+}
+fn test(s: foo::S) {
+    s.func();
+  //^^^^^^^^ u32
+}
+"#,
+    );
+}
+
+#[test]
+fn incoherent_inherent_impl_cross_crate_and_gating() {
+    check_types(
+        r#"
+//- /def.rs crate:def
+#![feature(rustc_attrs)]
+#[rustc_has_incoherent_inherent_impls]
+pub struct S;
+impl S {
+    pub fn coherent(self) -> u8 { 0 }
+}
+
+pub struct NoAttr;
+impl NoAttr {
+    pub fn coherent(self) -> u16 { 0 }
+}
+
+//- /ext.rs crate:ext deps:def
+#![feature(rustc_attrs)]
+impl def::S {
+    #[rustc_allow_incoherent_impl]
+    pub fn incoherent(self) -> u32 { 0 }
+    #[rustc_allow_incoherent_impl]
+    pub fn assoc() -> Self { def::S }
+}
+impl def::NoAttr {
+    #[rustc_allow_incoherent_impl]
+    pub fn incoherent(self) -> u64 { 0 }
+}
+
+//- /ext_no_feature.rs crate:ext_no_feature deps:def
+impl def::S {
+    #[rustc_allow_incoherent_impl]
+    pub fn without_feature(self) -> i32 { 0 }
+}
+
+//- /main.rs crate:main deps:def,ext,ext_no_feature
+fn test(no_attr: def::NoAttr) {
+    let s = def::S::assoc();
+      //^ S
+    s.coherent();
+  //^^^^^^^^^^^^ u8
+    s.incoherent();
+  //^^^^^^^^^^^^^^ u32
+    s.without_feature();
+  //^^^^^^^^^^^^^^^^^^^ {unknown}
+    no_attr.coherent();
+  //^^^^^^^^^^^^^^^^^^ u16
+    no_attr.incoherent();
+  //^^^^^^^^^^^^^^^^^^^^ {unknown}
+}
+"#,
+    );
+}
+
+#[test]
+fn with_incoherent_inherent_impls_skips_defining_crate() {
+    let (db, files) = TestDB::with_many_files(
+        r#"
+//- /def.rs crate:def
+#![feature(rustc_attrs)]
+#[rustc_has_incoherent_inherent_impls]
+pub struct S;
+impl S {
+    pub fn coherent(self) {}
+}
+
+//- /ext.rs crate:ext deps:def
+#![feature(rustc_attrs)]
+impl def::S {
+    #[rustc_allow_incoherent_impl]
+    pub fn incoherent(self) {}
+}
+
+//- /main.rs crate:main deps:def,ext
+"#,
+    );
+
+    crate::attach_db(&db, || {
+        let def_module = db.module_for_file(files[0].file_id(&db));
+        let ext_krate = db.module_for_file(files[1].file_id(&db)).krate(&db);
+        let main_krate = db.module_for_file(files[2].file_id(&db)).krate(&db);
+
+        let adt = def_module.def_map(&db)[def_module]
+            .scope
+            .declarations()
+            .find_map(|def| match def {
+                ModuleDefId::AdtId(adt) => Some(adt),
+                _ => None,
+            })
+            .unwrap();
+        let self_ty = SimplifiedType::Adt(adt.into());
+
+        let mut impls_from_main = Vec::new();
+        with_incoherent_inherent_impls(&db, main_krate, &self_ty, |impls| {
+            impls_from_main.extend_from_slice(impls);
+        });
+        assert_eq!(impls_from_main.len(), 1);
+        assert_eq!(impls_from_main[0].krate(&db), ext_krate);
+
+        let mut impls_from_def = Vec::new();
+        with_incoherent_inherent_impls(&db, def_module.krate(&db), &self_ty, |impls| {
+            impls_from_def.extend_from_slice(impls);
+        });
+        assert!(impls_from_def.is_empty());
+    });
 }

@@ -524,9 +524,13 @@ pub(crate) fn find_matching_impl<'db>(
 #[salsa::tracked(returns(ref))]
 fn crates_containing_incoherent_inherent_impls(db: &dyn HirDatabase, krate: Crate) -> Box<[Crate]> {
     let _p = tracing::info_span!("crates_containing_incoherent_inherent_impls").entered();
-    // We assume that only sysroot crates contain `#[rustc_has_incoherent_inherent_impls]`
-    // impls, since this is an internal feature and only std uses it.
-    krate.transitive_deps(db).into_iter().filter(|krate| krate.data(db).origin.is_lang()).collect()
+    krate
+        .transitive_deps(db)
+        .into_iter()
+        .filter(|&krate| {
+            krate.data(db).origin.is_lang() || UnstableFeatures::query(db, krate).rustc_attrs
+        })
+        .collect()
 }
 
 pub fn with_incoherent_inherent_impls<'db>(
@@ -535,20 +539,23 @@ pub fn with_incoherent_inherent_impls<'db>(
     self_ty: &SimplifiedType<'db>,
     mut callback: impl FnMut(&[ImplId]),
 ) {
-    let has_incoherent_impls = match self_ty.def() {
-        Some(def_id) => match def_id.try_into() {
-            Ok(def_id) => AttrFlags::query(db, def_id)
-                .contains(AttrFlags::RUSTC_HAS_INCOHERENT_INHERENT_IMPLS),
-            Err(()) => true,
-        },
-        _ => true,
+    let defining_krate = match self_ty.def().and_then(|def_id| def_id.try_into().ok()) {
+        Some(def_id) => {
+            if !AttrFlags::query(db, def_id)
+                .contains(AttrFlags::RUSTC_HAS_INCOHERENT_INHERENT_IMPLS)
+            {
+                return;
+            }
+            Some(def_id.krate(db))
+        }
+        None => None,
     };
-    if !has_incoherent_impls {
-        return;
-    }
     let _p = tracing::info_span!("incoherent_inherent_impls").entered();
     let crates = crates_containing_incoherent_inherent_impls(db, krate);
     for &krate in crates {
+        if Some(krate) == defining_krate {
+            continue;
+        }
         let impls = InherentImpls::for_crate(db, krate);
         callback(impls.for_self_ty(self_ty));
     }
