@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["InvocationStrategy","ProjectManifest","RustSourceWorkspaceConfig"],"fn":["parse_cfg","utf8_stdout"],"mod":["build_dependencies","cargo_config_file","cargo_workspace","env","manifest_path","project_json","sysroot","toolchain_info","workspace"],"struct":["CfgOverrides","Metadata","ProjectJsonFromCommand"]};

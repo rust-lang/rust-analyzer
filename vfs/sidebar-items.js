@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Change","ChangeKind","FileContents","FileExcluded","FileState"],"mod":["anchored_path","file_set","line_endings","loader","path_interner","vfs_path"],"struct":["AbsPath","AbsPathBuf","ChangedFile","FileId","Vfs"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"mod":["attr_macro","derive_macro","fn_macro","quote"]};

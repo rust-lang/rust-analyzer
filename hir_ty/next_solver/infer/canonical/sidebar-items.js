@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"mod":["canonicalizer","instantiate","query_response"],"struct":["QueryRegionConstraints","QueryResponse"],"type":["QueryOutlivesConstraint"]};

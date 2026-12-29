@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["Edition"],"mod":["ast_id","hygiene","map"],"struct":["EditionedFileId","FileId","HirFileId","MacroCallId","Span","SpanAnchor","TextRange","TextSize"]};

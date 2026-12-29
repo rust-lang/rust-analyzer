@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"enum":["AssocConstViolation","DynCompatibilityViolation","MethodViolation"],"fn":["dyn_compatibility_violations","generics_require_sized_self"],"type":["DynCompatibilityViolations"]};

@@ -1,0 +1,1 @@
+window.SIDEBAR_ITEMS = {"attr":["extension"],"derive":["GenericTypeVisitable","TypeFoldable","TypeVisitable","UpmapFromRaFixture"],"fn":["field_generic_type_visitable_bound","generic_type_visitable_derive","has_ignore_attr","parse_generic_type_visitable_bound","type_foldable_derive","type_visitable_derive","upmap_from_ra_fixture"],"mod":["extension","kw"]};
