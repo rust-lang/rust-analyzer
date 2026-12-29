@@ -905,7 +905,7 @@ pub struct InlayHintResolveData {
     pub version: Option<i32>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct CompletionImport {
     pub full_import_path: String,
     #[serde(default)]

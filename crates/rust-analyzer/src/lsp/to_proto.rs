@@ -440,7 +440,7 @@ fn completion_item(
         let ref_resolve_data = if ref_match.is_some() {
             let ref_resolve_data = lsp_ext::CompletionResolveData {
                 position: tdpp.clone(),
-                imports: Vec::new(),
+                imports: imports.clone(),
                 version,
                 trigger_character: completion_trigger_character,
                 for_ref: true,
