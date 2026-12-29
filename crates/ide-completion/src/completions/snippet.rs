@@ -31,8 +31,10 @@ pub(crate) fn complete_expr_snippet(
     }
 
     if in_block_expr {
-        snippet(ctx, cap, "pd", "eprintln!(\"$1 = {:?}\", $1);").add_to(acc, ctx.db);
-        snippet(ctx, cap, "ppd", "eprintln!(\"$1 = {:#?}\", $1);").add_to(acc, ctx.db);
+        // Some implementations like coc.nvim will position the main cursor to a
+        // placeholder with filled text to trigger completion
+        snippet(ctx, cap, "pd", "eprintln!(\"$1 = {:?}\", ${1:expr});").add_to(acc, ctx.db);
+        snippet(ctx, cap, "ppd", "eprintln!(\"$1 = {:#?}\", ${1:expr});").add_to(acc, ctx.db);
         let item = snippet(
             ctx,
             cap,
