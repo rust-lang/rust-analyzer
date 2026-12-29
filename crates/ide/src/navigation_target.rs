@@ -11,7 +11,7 @@ use hir::{
 use ide_db::{
     FileId, FileRange, RootDatabase, SymbolKind,
     base_db::{CrateOrigin, LangCrateOrigin, all_crates},
-    defs::{Definition, find_std_module},
+    defs::{Definition, find_doc_primitive_keyword_attr, find_std_module},
     documentation::HasDocs,
     famous_defs::FamousDefs,
     ra_fixture::UpmapFromRaFixture,
@@ -848,9 +848,14 @@ impl TryToNav for hir::BuiltinType {
 
         let fd = FamousDefs(sema, krate);
         let primitive_mod = format!("prim_{}", self.name().display(fd.0.db, edition));
-        let doc_owner = find_std_module(&fd, &primitive_mod, edition)?;
+        let primitive_doc_attr_val = self.name().display(fd.0.db, edition).to_string();
 
-        Some(doc_owner.to_nav(db))
+        find_doc_primitive_keyword_attr(&fd, &primitive_doc_attr_val)
+            .map(|k| k.try_to_nav(sema))
+            .unwrap_or_else(|| {
+                let doc_owner = find_std_module(&fd, &primitive_mod, edition)?;
+                Some(doc_owner.to_nav(db))
+            })
     }
 }
 
