@@ -31,6 +31,7 @@ ra-ap-rustc_lexer.workspace = true
 
 intern.workspace = true
 postcard.workspace = true
+postcard-cobs.workspace = true
 semver.workspace = true
 rayon.workspace = true
 
