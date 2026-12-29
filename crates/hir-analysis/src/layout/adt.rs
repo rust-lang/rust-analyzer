@@ -85,7 +85,7 @@ pub fn layout_of_adt_query(
             &variants,
             matches!(def, AdtId::EnumId(..)),
             is_special_no_niche,
-            |min, max| repr_discr(dl, &repr, min, max).unwrap_or((Integer::I8, false)),
+            |min, max| discr_range_of_repr(dl, &repr, min, max),
             variants.iter_enumerated().filter_map(|(id, _)| {
                 let AdtId::EnumId(e) = def else { return None };
                 let d = db.const_eval_discriminant(e.enum_variants(db).variants[id.0].0).ok()?;
@@ -116,12 +116,15 @@ fn layout_of_adt_cycle_result(
 /// signed discriminant range and `#[repr]` attribute.
 /// N.B.: `u128` values above `i128::MAX` will be treated as signed, but
 /// that shouldn't affect anything, other than maybe debuginfo.
-fn repr_discr(
+///
+/// This is the basis for computing the type of the *tag* of an enum (which can be smaller than
+/// the type of the *discriminant*, which is determined by [`ReprOptions::discr_type`]).
+fn discr_range_of_repr(
     dl: &TargetDataLayout,
     repr: &ReprOptions,
     min: i128,
     max: i128,
-) -> Result<(Integer, bool), LayoutError> {
+) -> (Integer, bool) {
     // Theoretically, negative values could be larger in unsigned representation
     // than the unsigned representation of the signed minimum. However, if there
     // are any negative values, the only valid unsigned representation is u128
@@ -133,9 +136,12 @@ fn repr_discr(
         let discr = Integer::from_attr(dl, ity);
         let fit = if ity.is_signed() { signed_fit } else { unsigned_fit };
         if discr < fit {
-            return Err(LayoutError::UserReprTooSmall);
+            panic!(
+                "Integer::discr_range_of_repr: `#[repr]` hint too small for \
+                  discriminant range of the enum"
+            );
         }
-        return Ok((discr, ity.is_signed()));
+        return (discr, ity.is_signed());
     }
 
     let at_least = if repr.c() {
@@ -147,10 +153,11 @@ fn repr_discr(
         Integer::I8
     };
 
-    // `min` and `max` are the ends of a wrapping range, so their sign is not a usable test.
-    Ok(if unsigned_fit <= signed_fit {
+    // Pick the smallest fit. Prefer unsigned; that matches clang in cases where this makes a
+    // difference (https://godbolt.org/z/h4xEasW1d) so it is crucial for repr(C).
+    if unsigned_fit <= signed_fit {
         (cmp::max(unsigned_fit, at_least), false)
     } else {
         (cmp::max(signed_fit, at_least), true)
-    })
+    }
 }
