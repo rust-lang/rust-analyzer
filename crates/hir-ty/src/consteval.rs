@@ -340,7 +340,7 @@ pub(crate) fn path_to_const<'a, 'db>(
             if forbid_params_after.is_some_and(|forbid_after| index >= forbid_after) {
                 return Err(CreateConstError::UsedForbiddenParam);
             }
-            Ok(Const::new_param(interner, ParamConst { id: param, index }))
+            Ok(Const::new_param(interner, ParamConst { id_fixme: param, index }))
         }
         // FIXME: Don't error on unit structs/variants/`self`, as those are indeed consts
         ValueNs::ImplSelf(_)
