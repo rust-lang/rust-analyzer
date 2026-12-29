@@ -25,8 +25,8 @@ use crate::{
     infer::{BreakableKind, ClosureData, Diverges, coerce::CoerceMany, pat::PatOrigin},
     next_solver::{
         AliasTy, Binder, ClauseKind, DbInterner, ErrorGuaranteed, FnSig, GenericArg, PolyFnSig,
-        PolyProjectionPredicate, Predicate, PredicateKind, SolverDefId, StoredFnSig, TermId, Ty,
-        TyKind, Unnormalized,
+        PolyProjectionPredicate, Predicate, PredicateKind, StoredFnSig, TermId, TraitAssocTermId,
+        Ty, TyKind, Unnormalized,
         abi::Safety,
         infer::{
             BoundRegionConversionTime, InferOk, InferResult,
@@ -567,7 +567,9 @@ impl<'db> InferenceContext<'db> {
         closure_kind: ClosureKind,
         projection: PolyProjectionPredicate<'db>,
     ) -> Option<PolyFnSig<'db>> {
-        let SolverDefId::TypeAliasId(def_id) = projection.item_def_id() else { unreachable!() };
+        let TraitAssocTermId(TermId::TypeAliasId(def_id)) = projection.item_def_id() else {
+            unreachable!()
+        };
 
         // For now, we only do signature deduction based off of the `Fn` and `AsyncFn` traits,
         // for closures and async closures, respectively.

@@ -74,7 +74,7 @@ impl<'db> InferenceContext<'db> {
         debug!(?opaque_types);
 
         let interner = self.interner();
-        let TypingMode::Analysis { defining_opaque_types_and_generators } =
+        let TypingMode::Typeck { defining_opaque_types_and_generators } =
             self.table.infer_ctxt.typing_mode_raw()
         else {
             unreachable!();
