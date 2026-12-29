@@ -243,9 +243,11 @@ impl ImportMap {
         enum_import_info: &ImportInfo,
     ) {
         let _p = tracing::info_span!("collect_enum_variants").entered();
+
+        let enum_attrs = AttrFlags::query(db, enum_.into());
         for (variant_name, &(variant, _)) in &enum_.enum_variants(db).variants {
             let attr_id = variant.into();
-            let attrs = AttrFlags::query(db, attr_id);
+            let attrs = AttrFlags::query(db, attr_id).union(enum_attrs);
             let do_not_complete = Complete::extract(false, attrs);
             let variant_info = ImportInfo {
                 container: enum_import_info.container,
