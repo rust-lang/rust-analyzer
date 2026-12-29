@@ -747,6 +747,23 @@ pub struct $0Foo;
 }
 
 #[test]
+fn rewrite_url_link_macro_export() {
+    check_rewrite(
+        r#"
+//- /main.rs crate:std
+pub mod macros {
+    /// [formatting syntax](../std/fmt/index.html)
+    #[macro_export]
+    macro_rules! $0panic {
+        () => {};
+    }
+}
+"#,
+        expect![[r#"[formatting syntax](https://doc.rust-lang.org/stable/std/fmt/index.html)"#]],
+    );
+}
+
+#[test]
 fn rewrite_intra_doc_link() {
     check_rewrite(
         r#"
@@ -886,5 +903,27 @@ impl Foo {
 }
 "#,
         expect![[r#"[method](https://docs.rs/foo/*/foo/struct.Foo.html#method.bar)"#]],
+    );
+}
+
+#[test]
+fn rewrite_intra_doc_link_macro_export() {
+    check_rewrite(
+        r#"
+//- /main.rs crate:core
+pub mod macros {
+    pub mod builtin {
+        #[macro_export]
+        macro_rules! compile_error {
+            () => {};
+        }
+    }
+}
+/// See also the macro [`compile_error!`](compile_error!)
+pub struct $0Foo;
+"#,
+        expect![[
+            r#"See also the macro [`compile_error!`](https://doc.rust-lang.org/stable/core/macro.compile_error.html)"#
+        ]],
     );
 }

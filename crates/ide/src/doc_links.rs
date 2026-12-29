@@ -440,7 +440,8 @@ fn rewrite_intra_doc_link(
     let mut url = get_doc_base_urls(db, resolved, None, None).0?;
 
     let (_, file, frag) = filename_and_frag_for_def(db, resolved)?;
-    if let Some(path) = mod_path_of_def(db, resolved) {
+    let append_mod = !matches!(resolved, Definition::Macro(m) if m.attrs(db).is_macro_export());
+    if append_mod && let Some(path) = mod_path_of_def(db, resolved) {
         url = url.join(&path).ok()?;
     }
 
@@ -475,7 +476,8 @@ fn rewrite_url_link(db: &RootDatabase, def: Definition<'_>, target: &str) -> Opt
     let mut url = get_doc_base_urls(db, def, None, None).0?;
     let (def, file, frag) = filename_and_frag_for_def(db, def)?;
 
-    if let Some(path) = mod_path_of_def(db, def) {
+    let append_mod = !matches!(def, Definition::Macro(m) if m.attrs(db).is_macro_export());
+    if append_mod && let Some(path) = mod_path_of_def(db, def) {
         url = url.join(&path).ok()?;
     }
 
