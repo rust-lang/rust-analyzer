@@ -6,6 +6,7 @@ use hir_def::{
     EnumId, EnumVariantId, HasModule, LocalFieldId, ModuleId, VariantId, attrs::AttrFlags,
     signatures::VariantFields, unstable_features::UnstableFeatures,
 };
+use hir_ty::next_solver::TypingEnv;
 use rustc_pattern_analysis::{
     IndexVec, PatCx, PrivateUninhabitedField,
     constructor::{Constructor, ConstructorSet, VariantVisibility},
@@ -17,7 +18,6 @@ use stdx::never;
 
 use crate::{
     db::HirDatabase,
-    inhabitedness::{is_enum_variant_uninhabited_from, is_ty_uninhabited_from},
     next_solver::{
         ParamEnv, Ty, TyKind,
         infer::{InferCtxt, traits::ObligationCause},
@@ -73,14 +73,16 @@ pub(crate) struct MatchCheckCtx<'a, 'db> {
     module: ModuleId,
     pub(crate) db: &'db dyn HirDatabase,
     exhaustive_patterns: bool,
-    env: ParamEnv<'db>,
+    env: TypingEnv<'db>,
     infcx: &'a InferCtxt<'db>,
 }
 
 impl<'a, 'db> MatchCheckCtx<'a, 'db> {
     pub(crate) fn new(module: ModuleId, infcx: &'a InferCtxt<'db>, env: ParamEnv<'db>) -> Self {
         let db = infcx.interner.db;
-        let exhaustive_patterns = UnstableFeatures::query(db, module.krate(db)).exhaustive_patterns;
+        let krate = infcx.interner.expect_crate();
+        let exhaustive_patterns = UnstableFeatures::query(db, krate).exhaustive_patterns;
+        let env = TypingEnv { typing_mode: infcx.typing_mode_raw(), krate, param_env: env };
         Self { module, db, exhaustive_patterns, env, infcx }
     }
 
@@ -106,12 +108,12 @@ impl<'a, 'db> MatchCheckCtx<'a, 'db> {
     }
 
     fn is_uninhabited(&self, ty: Ty<'db>) -> bool {
-        is_ty_uninhabited_from(self.infcx, ty, self.module, self.env)
+        self.db.is_ty_uninhabited_from(self.env, ty, self.module)
     }
 
     /// Returns whether the given ADT is from another crate declared `#[non_exhaustive]`.
     fn is_foreign_non_exhaustive(&self, adt: hir_def::AdtId) -> bool {
-        let is_local = adt.krate(self.db) == self.module.krate(self.db);
+        let is_local = adt.krate(self.db) == self.env.krate;
         !is_local && AttrFlags::query(self.db, adt.into()).contains(AttrFlags::NON_EXHAUSTIVE)
     }
 
@@ -151,7 +153,7 @@ impl<'a, 'db> MatchCheckCtx<'a, 'db> {
             let ty = field_tys[fid].ty().instantiate(self.infcx.interner, substs).skip_norm_wip();
             let ty = self
                 .infcx
-                .at(&ObligationCause::dummy(), self.env)
+                .at(&ObligationCause::dummy(), self.env.param_env)
                 .deeply_normalize(ty)
                 .unwrap_or(ty);
             (fid, ty)
@@ -438,8 +440,8 @@ impl<'a, 'db> PatCx for MatchCheckCtx<'a, 'db> {
                         } else {
                             let mut variants = IndexVec::with_capacity(enum_data.variants.len());
                             for &(variant, _) in enum_data.variants.values() {
-                                let is_uninhabited = is_enum_variant_uninhabited_from(
-                                    cx.infcx, variant, subst, cx.module, self.env,
+                                let is_uninhabited = self.db.is_enum_variant_uninhabited_from(
+                                    self.env, variant, subst, cx.module,
                                 );
                                 let visibility = if is_uninhabited {
                                     VariantVisibility::Empty

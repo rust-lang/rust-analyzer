@@ -406,7 +406,7 @@ impl<'db> DbInterner<'db> {
     }
 
     #[inline]
-    pub(crate) fn expect_crate(&self) -> Crate {
+    pub fn expect_crate(&self) -> Crate {
         self.krate.expect("should have a crate")
     }
 }

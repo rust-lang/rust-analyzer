@@ -8,10 +8,10 @@ use hir_def::{
     signatures::{StructFlags, StructSignature, VariantFields},
 };
 use hir_ty::{
+    Representability,
     db::HirDatabase,
     layout::{Layout, LayoutError},
     next_solver::StoredGenericArgs,
-    representability::{Representability, representability},
     traits::StoredParamEnvAndCrate,
 };
 use rustc_abi::{Integer, ReprOptions, TargetDataLayout};
@@ -32,7 +32,7 @@ pub fn layout_of_adt_query(
     let Ok(target) = db.target_data_layout(krate) else {
         return Err(LayoutError::TargetLayoutNotAvailable);
     };
-    if representability(db, def) == Representability::Infinite {
+    if db.representability(def) == Representability::Infinite {
         return Err(LayoutError::RecursiveTypeWithoutIndirection);
     }
     let dl = target;

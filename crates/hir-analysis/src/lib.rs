@@ -3,6 +3,7 @@
 #![cfg_attr(feature = "in-rust-tree", feature(rustc_private))]
 
 extern crate ra_ap_rustc_abi as rustc_abi;
+extern crate ra_ap_rustc_ast_ir as rustc_ast_ir;
 extern crate ra_ap_rustc_index as rustc_index;
 extern crate ra_ap_rustc_type_ir as rustc_type_ir;
 
@@ -10,9 +11,15 @@ extern crate ra_ap_rustc_type_ir as rustc_type_ir;
 pub mod drop;
 pub mod dyn_compatibility;
 #[doc(hidden)]
+pub mod inhabitedness;
+#[doc(hidden)]
 pub mod layout;
 #[doc(hidden)]
+pub mod representability;
+#[doc(hidden)]
 pub mod specialization;
+#[doc(hidden)]
+pub mod variance;
 
 #[macro_export]
 macro_rules! impl_db_methods {
@@ -66,6 +73,35 @@ macro_rules! impl_db_methods {
             static DEFAULT: LazyLock<TargetDataLayout> = LazyLock::new(TargetDataLayout::default);
 
             $crate::layout::target_data_layout_query(self, krate).unwrap_or_else(|_| &*DEFAULT)
+        }
+
+        fn is_ty_uninhabited_from<'db>(
+            &'db self,
+            env: TypingEnv<'db>,
+            ty: Ty<'db>,
+            target_mod: ModuleId,
+        ) -> bool {
+            $crate::inhabitedness::is_ty_uninhabited_from(self, env, ty, target_mod)
+        }
+
+        fn is_enum_variant_uninhabited_from<'db>(
+            &'db self,
+            env: TypingEnv<'db>,
+            variant: EnumVariantId,
+            subst: GenericArgs<'db>,
+            target_mod: ModuleId,
+        ) -> bool {
+            $crate::inhabitedness::is_enum_variant_uninhabited_from(
+                self, env, variant, subst, target_mod,
+            )
+        }
+
+        fn representability(&self, id: AdtId) -> Representability {
+            $crate::representability::representability(self, id)
+        }
+
+        fn variances_of(&self, def: GenericDefId) -> VariancesOf<'_> {
+            $crate::variance::variances_of(self, def)
         }
     };
 }

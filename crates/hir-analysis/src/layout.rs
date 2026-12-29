@@ -3,7 +3,7 @@
 use hir_def::{AdtId, LocalFieldId, StructId, attrs::AttrFlags, layout::LayoutData};
 
 use hir_ty::{
-    ParamEnvAndCrate,
+    ParamEnvAndCrate, Representability,
     consteval::try_const_usize,
     db::HirDatabase,
     layout::{Layout, LayoutError, RustcFieldIdx},
@@ -12,7 +12,6 @@ use hir_ty::{
         ValueConst,
         infer::{DbInternerInferExt, traits::ObligationCause},
     },
-    representability::{Representability, representability},
     traits::StoredParamEnvAndCrate,
 };
 use rustc_abi::{
@@ -450,7 +449,7 @@ fn struct_tail_erasing_lifetimes<'a>(db: &'a dyn HirDatabase, pointee: Ty<'a>) -
                 AdtId::StructId(id) => id,
                 _ => return pointee,
             };
-            if representability(db, def.def_id()) == Representability::Infinite {
+            if db.representability(def.def_id()) == Representability::Infinite {
                 return pointee;
             }
             let data = struct_id.fields(db);

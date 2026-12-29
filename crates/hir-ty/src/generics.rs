@@ -191,7 +191,7 @@ impl<'db> Generics<'db> {
         self.iter_owners().all(|owner| owner.has_no_params())
     }
 
-    pub(crate) fn def(&self) -> GenericDefId {
+    pub fn def(&self) -> GenericDefId {
         self.owner().def
     }
 
@@ -235,15 +235,12 @@ impl<'db> Generics<'db> {
         self.iter_owners().flat_map(move |owner| owner.iter(consider_late_bound))
     }
 
-    pub(crate) fn iter_id(
-        &self,
-        consider_late_bound: bool,
-    ) -> impl Iterator<Item = GenericParamId> {
+    pub fn iter_id(&self, consider_late_bound: bool) -> impl Iterator<Item = GenericParamId> {
         self.iter_owners().flat_map(move |owner| owner.iter_id(consider_late_bound))
     }
 
     /// Returns total number of generic parameters in scope, including those from parent.
-    pub(crate) fn len(&self, consider_late_bound: bool) -> usize {
+    pub fn len(&self, consider_late_bound: bool) -> usize {
         match &*self.chain {
             [parent, owner] => parent.len(consider_late_bound) + owner.len(consider_late_bound),
             [owner] => owner.len(consider_late_bound),

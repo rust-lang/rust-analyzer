@@ -22,15 +22,12 @@ extern crate self as hir_ty;
 pub mod builtin_derive;
 pub mod generics;
 mod infer;
-pub mod inhabitedness;
 pub mod layout;
 mod lower;
 pub mod next_solver;
 mod opaques;
-pub mod representability;
 mod target_feature;
 pub mod utils;
-mod variance;
 
 pub mod autoderef;
 pub mod consteval;
@@ -607,6 +604,12 @@ impl InferBodyId<'_> {
             }
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Representability {
+    Representable,
+    Infinite,
 }
 
 pub fn setup_tracing() -> Option<tracing::subscriber::DefaultGuard> {
