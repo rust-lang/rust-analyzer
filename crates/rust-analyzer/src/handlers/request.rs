@@ -292,6 +292,12 @@ pub(crate) fn handle_run_test(
             }
         }
     }
+
+    if handles.is_empty() {
+        state.send_notification::<lsp_ext::EndRunTestNotification>(());
+        return Ok(());
+    }
+
     // Each process send finished signal twice, once for stdout and once for stderr
     state.test_run_remaining_jobs = 2 * handles.len();
     state.test_run_session = Some(handles);
