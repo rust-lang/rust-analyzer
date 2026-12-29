@@ -38,7 +38,7 @@ pub(crate) fn goto_type_definition(
             }
         }
     };
-    let mut process_ty = |ty: hir::Type<'_>| {
+    let mut process_ty = |ty: &hir::Type<'_>| {
         // collect from each `ty` into the `res` result vec
         let ty = ty.strip_references();
         ty.walk(db, |t| {
@@ -52,6 +52,13 @@ pub(crate) fn goto_type_definition(
                 push(trait_.into());
             }
         });
+    };
+    let mut process_ty = |ty: hir::Type<'_>| {
+        process_ty(&ty);
+
+        if let Some(callable) = ty.as_callable(db) {
+            process_ty(&callable.return_type(db));
+        }
     };
     if let Some((range, _, _, resolution)) =
         sema.check_for_format_args_template(token.clone(), offset)
@@ -341,6 +348,37 @@ struct Baz<T>(T);
      //^^^
 
 fn foo(x$0: Bar<Baz<Foo>, Baz<usize>) {}
+"#,
+        );
+    }
+
+    #[test]
+    fn goto_def_for_call() {
+        check(
+            r#"
+struct Bar;
+     //^^^
+fn bar() -> Bar { loop {} }
+fn main() {
+    bar$0();
+}
+"#,
+        );
+    }
+
+    #[test]
+    fn goto_def_for_method_call() {
+        check(
+            r#"
+struct Bar;
+     //^^^
+struct Baz;
+impl Baz {
+    fn bar(&self) -> Bar { loop {} }
+}
+fn main() {
+    Baz.bar$0();
+}
 "#,
         );
     }
