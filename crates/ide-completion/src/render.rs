@@ -448,10 +448,15 @@ fn render_resolution_path<'db>(
         PathCompletionCtx { kind: PathKind::Type { .. }, has_type_args: false, .. }
     ) && config.callable.is_some();
     if type_path_no_ty_args && let Some(cap) = cap {
+        let is_bound_path =
+            matches!(path_ctx.kind, PathKind::Type { location: TypeLocation::TypeBound });
         let has_non_default_type_params = match resolution {
             ScopeDef::ModuleDef(hir::ModuleDef::Adt(it)) => it.has_non_default_type_params(db),
             ScopeDef::ModuleDef(hir::ModuleDef::TypeAlias(it)) => {
                 it.has_non_default_type_params(db)
+            }
+            ScopeDef::ModuleDef(hir::ModuleDef::Trait(it)) if is_bound_path => {
+                it.type_or_const_param_count(db, true) != 0
             }
             _ => false,
         };
