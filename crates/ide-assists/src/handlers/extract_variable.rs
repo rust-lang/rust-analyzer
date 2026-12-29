@@ -135,6 +135,9 @@ pub(crate) fn extract_variable(acc: &mut Assists, ctx: &AssistContext<'_, '_>) -
         let to_extract = expr.syntax().syntax_element();
         (to_extract.clone()..=to_extract, expr, None)
     };
+    if analysis.syntax().parent().is_some_and(|it| it.kind() == SyntaxKind::LITERAL_PAT) {
+        return None;
+    }
     let place = match to_replace.start() {
         NodeOrToken::Node(node) => node.clone(),
         NodeOrToken::Token(t) => t.parent()?,
@@ -976,6 +979,38 @@ fn foo() {
     #[test]
     fn dont_extract_in_pattern_without_selection() {
         check_assist_not_applicable(extract_variable, r#"fn foo() { [].map(|b$0ar| bar + 1) } "#);
+    }
+
+    #[test]
+    fn no_extract_lit_pat_arm() {
+        check_assist_not_applicable(
+            extract_variable,
+            r#"
+fn main() {
+    let x = 2;
+    let _r = match x {
+        $00 => 10,$0
+        _ => 20,
+    };
+}
+"#,
+        );
+    }
+
+    #[test]
+    fn no_extract_lit_pat_selected() {
+        check_assist_not_applicable(
+            extract_variable,
+            r#"fn foo(x: i32) { match x { $0-1$0 => {} _ => {} } }"#,
+        );
+    }
+
+    #[test]
+    fn no_extract_lit_pat_cursor() {
+        check_assist_not_applicable(
+            extract_variable,
+            r#"fn foo(x: i32) { match x { 1$02 => {} _ => {} } }"#,
+        );
     }
 
     #[test]
