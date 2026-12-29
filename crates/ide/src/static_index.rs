@@ -31,8 +31,13 @@ pub struct StaticIndex<'a> {
     pub tokens: TokenStore,
     analysis: &'a Analysis,
     db: &'a RootDatabase,
-    include_hovers: bool,
+    config: StaticIndexConfig,
     def_map: FxHashMap<Definition<'a>, TokenId>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct StaticIndexConfig {
+    pub include_hovers: bool,
 }
 
 #[derive(Debug)]
@@ -182,7 +187,7 @@ impl<'a> StaticIndex<'a> {
             syntax::NodeOrToken::Token(it) if it.kind().is_trivia() => None,
             syntax::NodeOrToken::Token(it) => Some(it),
         });
-        let hover_config = if self.include_hovers {
+        let hover_config = if self.config.include_hovers {
             Some(HoverConfig {
                 links_in_hover: true,
                 memory_layout: None,
@@ -272,7 +277,7 @@ impl<'a> StaticIndex<'a> {
     pub fn compute(
         analysis: &'a Analysis,
         vendored_libs_config: VendoredLibrariesConfig<'_>,
-        include_hovers: bool,
+        config: StaticIndexConfig,
     ) -> StaticIndex<'a> {
         let db = &analysis.db;
         hir::attach_db(db, || {
@@ -295,7 +300,7 @@ impl<'a> StaticIndex<'a> {
                 tokens: Default::default(),
                 analysis,
                 db,
-                include_hovers,
+                config,
                 def_map: Default::default(),
             };
             let mut visited_files = FxHashSet::default();
@@ -373,7 +378,7 @@ fn is_trailing_trivia(token: &SyntaxToken) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use crate::{StaticIndex, fixture};
+    use crate::{StaticIndex, StaticIndexConfig, fixture};
     use ide_db::{FileRange, FxHashMap, FxHashSet, base_db::VfsPath};
     use syntax::TextSize;
 
@@ -384,7 +389,11 @@ mod tests {
         vendored_libs_config: VendoredLibrariesConfig<'_>,
     ) {
         let (analysis, ranges) = fixture::annotations_without_marker(ra_fixture);
-        let s = StaticIndex::compute(&analysis, vendored_libs_config, true);
+        let s = StaticIndex::compute(
+            &analysis,
+            vendored_libs_config,
+            StaticIndexConfig { include_hovers: true },
+        );
         let mut range_set: FxHashSet<_> = ranges.iter().map(|it| it.0).collect();
         for f in s.files {
             for (range, _) in f.tokens {
@@ -410,7 +419,11 @@ mod tests {
         vendored_libs_config: VendoredLibrariesConfig<'_>,
     ) {
         let (analysis, ranges) = fixture::annotations_without_marker(ra_fixture);
-        let s = StaticIndex::compute(&analysis, vendored_libs_config, true);
+        let s = StaticIndex::compute(
+            &analysis,
+            vendored_libs_config,
+            StaticIndexConfig { include_hovers: true },
+        );
         let mut range_set: FxHashSet<_> = ranges.iter().map(|it| it.0).collect();
         for (_, t) in s.tokens.iter() {
             if let Some(t) = t.definition {
@@ -435,7 +448,11 @@ mod tests {
         vendored_libs_config: VendoredLibrariesConfig<'_>,
     ) {
         let (analysis, ranges) = fixture::annotations_without_marker(ra_fixture);
-        let s = StaticIndex::compute(&analysis, vendored_libs_config, true);
+        let s = StaticIndex::compute(
+            &analysis,
+            vendored_libs_config,
+            StaticIndexConfig { include_hovers: true },
+        );
         let mut range_set: FxHashMap<_, i32> = ranges.iter().map(|it| (it.0, 0)).collect();
 
         // Make sure that all references have at least one range. We use a HashMap instead of a
