@@ -71,4 +71,47 @@ fn main() {
 "#,
         );
     }
+
+    #[test]
+    fn no_other_diagnostics_about_unresolved_value() {
+        check_diagnostics(
+            r#"
+//- minicore: deref, index, option, sized, unary_ops
+struct S;
+trait Trait {}
+fn take(_: &S) {}
+fn take_trait<T: Trait>(_: T) {}
+
+fn main() {
+    let x = unresolved();
+         // ^^^^^^^^^^ error: no such value in this scope
+    // We infer that `x` is `S` from this.
+    take(&x);
+    x.method();
+    x.field;
+    x();
+    x[0];
+    *x;
+    -x;
+    x as i32;
+}
+
+fn inferred_later() {
+    let x = unresolved();
+         // ^^^^^^^^^^ error: no such value in this scope
+    take_trait(x);
+    take(&x);
+}
+
+fn diverging() {
+    let x = match unresolved() {
+               // ^^^^^^^^^^ error: no such value in this scope
+        Some(x) => x,
+        None => return,
+    };
+    x.method();
+}
+"#,
+        );
+    }
 }

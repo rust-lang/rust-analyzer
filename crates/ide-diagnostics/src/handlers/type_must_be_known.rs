@@ -66,9 +66,63 @@ fn foo() {
     let var = loop {};
     var();
  // ^^^ error: type annotations needed; type must be known at this point
+}
+
+fn bar() {
     let var = loop {};
     var[0];
  // ^^^ error: type annotations needed; type must be known at this point
+}
+        "#,
+        );
+    }
+
+    #[test]
+    fn no_diagnostic_after_unresolved_value() {
+        check_diagnostics(
+            r#"
+//- minicore: option
+fn foo() {
+    let mut x = None;
+    unresolved(&mut x);
+ // ^^^^^^^^^^ error: no such value in this scope
+    let y = loop {};
+    y();
+}
+        "#,
+        );
+    }
+
+    #[test]
+    fn no_other_diagnostic_if_type_is_inferred_later() {
+        check_diagnostics(
+            r#"
+fn any<T>() -> T { loop {} }
+fn foo() {
+    let x = any();
+    x.field;
+ // ^ error: type annotations needed; type must be known at this point
+    let _: i32 = x;
+}
+        "#,
+        );
+    }
+
+    #[test]
+    fn lifetime_error_does_not_suppress_diagnostic() {
+        // We have lifetime errors also in valid code.
+        check_diagnostics(
+            r#"
+//- minicore: option
+struct Wrapper<'a, T>(&'a T);
+fn wrap(value: &i32) -> Wrapper<'_, i32> {
+    Wrapper(value)
+}
+fn foo(value: &i32) {
+    let x = None;
+         // ^^^^ error: type annotations needed
+            // | full type: `Option<{unknown}>`
+    let y = wrap(value);
 }
         "#,
         );

@@ -60,8 +60,7 @@ use crate::{
     next_solver::{
         Binder, BoundConst, BoundRegion, BoundRegionKind, BoundTy, BoundTyKind, CallableIdWrapper,
         Canonical, CoercePredicate, Const, ConstKind, DbInterner, ErrorGuaranteed, GenericArgs,
-        Goal, ParamEnv, PolyFnSig, PredicateKind, Region, RegionKind, TraitRef, Ty, TyKind,
-        TypingMode,
+        ParamEnv, PolyFnSig, PredicateKind, Region, RegionKind, TraitRef, Ty, TyKind, TypingMode,
         abi::Safety,
         infer::{
             DbInternerInferExt, InferCtxt, InferOk, InferResult,
@@ -676,13 +675,14 @@ where
         );
         let obligation = Obligation::new(self.interner(), cause, self.param_env(), pred);
 
+        let goal = obligation.as_goal(self.interner());
         coercion.obligations.push(obligation);
 
         if self
             .delegate
             .infcx()
             .visit_proof_tree(
-                Goal::new(self.infcx().interner, self.param_env(), pred),
+                goal,
                 &mut CoerceVisitor {
                     delegate: &self.delegate,
                     errored: false,
@@ -914,6 +914,11 @@ impl<'db> InferenceContext<'db> {
 
         let (adjustments, _) = self.table.register_infer_ok(ok);
         self.write_expr_adj(expr, adjustments.into_boxed_slice());
+
+        // What we infer from an error is an error, too.
+        if self.infcx().references_error(expr_ty) {
+            target = self.infcx().mark_from_error(target);
+        }
         Ok(target)
     }
 
@@ -941,7 +946,9 @@ impl<'db> InferenceContext<'db> {
 
         // The following check fixes #88097, where the compiler erroneously
         // attempted to coerce a closure type to itself via a function pointer.
-        if prev_ty == new_ty {
+        //
+        // Compare the kinds, because one of the types may be marked as coming from an error.
+        if prev_ty.kind() == new_ty.kind() {
             return Ok(prev_ty);
         }
 
@@ -1365,7 +1372,11 @@ impl<'db, 'exprs> CoerceMany<'db, 'exprs> {
 
         debug!(?result);
         match result {
-            Ok(v) => {
+            Ok(mut v) => {
+                // What we infer from an error is an error, too.
+                if icx.infcx().references_error((expected, found)) {
+                    v = icx.infcx().mark_from_error(v);
+                }
                 self.final_ty = Some(v);
                 match self.expressions {
                     Expressions::Dynamic(ref mut buffer) => buffer.push(expression),

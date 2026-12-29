@@ -191,6 +191,19 @@ mod tests {
     use crate::tests::{check_diagnostics, check_fix};
 
     #[test]
+    fn no_other_diagnostic_about_closure_argument() {
+        check_diagnostics(
+            r#"
+struct S;
+fn main() {
+    S.unresolved(|it| it.method());
+   // ^^^^^^^^^^ error: no method `unresolved` on type `S`
+}
+"#,
+        );
+    }
+
+    #[test]
     fn test_assoc_func_fix() {
         check_fix(
             r#"

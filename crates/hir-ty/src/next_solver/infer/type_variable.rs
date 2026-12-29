@@ -139,6 +139,17 @@ impl<'db> TypeVariableTable<'_, 'db> {
         self.sub_unification_table().probe_value(vid).span
     }
 
+    /// Records that `vid` stands for an error type. We will mark the type that we infer for it, or
+    /// for the vars that are unified with it.
+    pub(crate) fn mark_as_error(&mut self, vid: TyVid) {
+        let value = TypeVariableSubValue { span: Span::Dummy, is_error: true };
+        self.sub_unification_table().union_value(vid, value);
+    }
+
+    pub(crate) fn is_error(&mut self, vid: TyVid) -> bool {
+        self.sub_unification_table().probe_value(vid).is_error
+    }
+
     /// Records that `a == b`.
     ///
     /// Precondition: neither `a` nor `b` are known.
@@ -178,7 +189,8 @@ impl<'db> TypeVariableTable<'_, 'db> {
     pub(crate) fn new_var(&mut self, universe: UniverseIndex, span: Span) -> TyVid {
         let eq_key = self.eq_relations().new_key(TypeVariableValue::Unknown { universe });
 
-        let sub_key = self.sub_unification_table().new_key(TypeVariableSubValue { span });
+        let sub_key =
+            self.sub_unification_table().new_key(TypeVariableSubValue { span, is_error: false });
         debug_assert_eq!(eq_key.vid, sub_key.vid);
 
         debug!("new_var(index={:?}, universe={:?}, span={:?})", eq_key.vid, universe, span);
@@ -318,6 +330,8 @@ impl From<TyVid> for TyVidSubKey {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct TypeVariableSubValue {
     span: Span,
+    /// See [`TypeVariableTable::mark_as_error()`].
+    is_error: bool,
 }
 
 impl ut::UnifyKey for TyVidSubKey {
@@ -339,7 +353,10 @@ impl ut::UnifyValue for TypeVariableSubValue {
     type Error = ut::NoError;
 
     fn unify_values(value1: &Self, value2: &Self) -> Result<Self, Self::Error> {
-        Ok(TypeVariableSubValue { span: Span::pick_best(value1.span, value2.span) })
+        Ok(TypeVariableSubValue {
+            span: Span::pick_best(value1.span, value2.span),
+            is_error: value1.is_error || value2.is_error,
+        })
     }
 }
 

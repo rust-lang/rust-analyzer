@@ -15,9 +15,9 @@ use rustc_abi::{ExternAbi, Float, Integer, Size};
 use rustc_ast_ir::{Mutability, try_visit, visit::VisitorResult};
 use rustc_type_ir::{
     BoundVar, BoundVarIndexKind, ClosureKind, DebruijnIndex, FlagComputation, Flags, FloatTy,
-    FloatVid, GenericTypeVisitable, InferTy, IntTy, IntVid, Interner, TyVid, TypeFoldable,
-    TypeSuperFoldable, TypeSuperVisitable, TypeVisitable, TypeVisitableExt, TypeVisitor, UintTy,
-    Upcast, WithCachedTypeInfo,
+    FloatVid, GenericTypeVisitable, InferTy, IntTy, IntVid, Interner, TyVid, TypeFlags,
+    TypeFoldable, TypeSuperFoldable, TypeSuperVisitable, TypeVisitable, TypeVisitableExt,
+    TypeVisitor, UintTy, Upcast, WithCachedTypeInfo,
     inherent::{
         AdtDef as _, BoundExistentialPredicates, GenericArgs as _, IntoKind, ParamLike,
         Safety as _, SliceLike, Ty as _,
@@ -60,7 +60,11 @@ pub struct Ty<'db> {
 
 #[derive(PartialEq, Eq, Hash, GenericTypeVisitable)]
 #[repr(align(4))] // Required for `GenericArg` bit-tagging.
-pub(super) struct TyInterned(WithCachedTypeInfo<TyKind<'static>>);
+pub(super) struct TyInterned(
+    WithCachedTypeInfo<TyKind<'static>>,
+    /// See [`Ty::is_from_error()`].
+    bool,
+);
 
 impl_internable!(gc; TyInterned);
 impl_stored_interned!(TyInterned, Ty, StoredTy);
@@ -76,14 +80,43 @@ impl<'db> Ty<'db> {
     /// will become more difficult to use.
     #[inline]
     pub fn new_without_interner(kind: TyKind<'db>) -> Self {
+        Self::intern(kind, false)
+    }
+
+    /// Whether we inferred this type from an error. Only types inside of inference are marked, and
+    /// the trait solver never sees the marks (see [`remove_error_marks()`]).
+    ///
+    /// The mark makes types different for `==`, but not when we relate them. So don't compare types
+    /// by `==` if they may be marked, except as a fast path.
+    #[inline]
+    pub(crate) fn is_from_error(self) -> bool {
+        self.interned.1
+    }
+
+    pub(crate) fn mark_from_error(self) -> Self {
+        if self.is_from_error() || self.is_ty_error() || self.is_ty_var() {
+            self
+        } else {
+            Self::intern(self.kind(), true)
+        }
+    }
+
+    pub(crate) fn without_error_mark(self) -> Self {
+        if self.is_from_error() { Self::intern(self.kind(), false) } else { self }
+    }
+
+    fn intern(kind: TyKind<'db>, from_error: bool) -> Self {
         let kind = unsafe { std::mem::transmute::<TyKind<'db>, TyKind<'static>>(kind) };
-        let flags = FlagComputation::for_kind(&kind);
+        let mut flags = FlagComputation::for_kind(&kind);
+        if from_error {
+            flags.flags |= TypeFlags::HAS_NON_REGION_ERROR;
+        }
         let cached = WithCachedTypeInfo {
             internee: kind,
             flags: flags.flags,
             outer_exclusive_binder: flags.outer_exclusive_binder,
         };
-        Self { interned: Interned::new_gc(TyInterned(cached)) }
+        Self { interned: Interned::new_gc(TyInterned(cached, from_error)) }
     }
 
     #[inline]
@@ -894,6 +927,10 @@ impl<'db> TypeSuperVisitable<DbInterner<'db>> for Ty<'db> {
         &self,
         visitor: &mut V,
     ) -> V::Result {
+        if self.is_from_error() {
+            try_visit!(ErrorGuaranteed.visit_with(visitor));
+        }
+
         match (*self).kind() {
             TyKind::RawPtr(ty, _mutbl) => ty.visit_with(visitor),
             TyKind::Array(typ, sz) => {
@@ -1005,7 +1042,7 @@ impl<'db> TypeSuperFoldable<DbInterner<'db>> for Ty<'db> {
             | TyKind::Foreign(..) => return Ok(self),
         };
 
-        Ok(if self.kind() == kind { self } else { Ty::new(folder.cx(), kind) })
+        Ok(if self.kind() == kind { self } else { Ty::intern(kind, self.is_from_error()) })
     }
     fn super_fold_with<F: rustc_type_ir::TypeFolder<DbInterner<'db>>>(
         self,
@@ -1052,7 +1089,7 @@ impl<'db> TypeSuperFoldable<DbInterner<'db>> for Ty<'db> {
             | TyKind::Foreign(..) => return self,
         };
 
-        if self.kind() == kind { self } else { Ty::new(folder.cx(), kind) }
+        if self.kind() == kind { self } else { Ty::intern(kind, self.is_from_error()) }
     }
 }
 
@@ -1062,8 +1099,38 @@ impl<'db> Relate<DbInterner<'db>> for Ty<'db> {
         a: Self,
         b: Self,
     ) -> rustc_type_ir::relate::RelateResult<DbInterner<'db>, Self> {
+        if a.is_from_error() != b.is_from_error() && a.kind() == b.kind() {
+            return Ok(a);
+        }
         relation.tys(a, b)
     }
+}
+
+/// Removes the marks from all types in `value` (see [`Ty::is_from_error()`]).
+///
+/// The trait solver compares types by `==`, so everything that we pass to it must go through this.
+pub(crate) fn remove_error_marks<'db, T: TypeFoldable<DbInterner<'db>>>(
+    interner: DbInterner<'db>,
+    value: T,
+) -> T {
+    struct Folder<'db>(DbInterner<'db>);
+    impl<'db> rustc_type_ir::TypeFolder<DbInterner<'db>> for Folder<'db> {
+        fn cx(&self) -> DbInterner<'db> {
+            self.0
+        }
+
+        fn fold_ty(&mut self, ty: Ty<'db>) -> Ty<'db> {
+            // Marks are errors.
+            if ty.has_non_region_error() {
+                ty.super_fold_with(self).without_error_mark()
+            } else {
+                ty
+            }
+        }
+    }
+
+    // Avoid interning `value` again.
+    if value.has_non_region_error() { value.fold_with(&mut Folder(interner)) } else { value }
 }
 
 impl<'db> Flags for Ty<'db> {

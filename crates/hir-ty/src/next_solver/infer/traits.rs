@@ -11,7 +11,7 @@ use hir_def::TraitId;
 use macros::{TypeFoldable, TypeVisitable};
 use rustc_type_ir::elaborate::Elaboratable;
 use rustc_type_ir::{
-    Upcast,
+    TypeFoldable, Upcast,
     solve::{Certainty, NoSolution, inspect},
 };
 use tracing::debug;
@@ -20,7 +20,7 @@ use crate::{
     Span,
     next_solver::{
         Clause, DbInterner, Goal, ParamEnv, PolyTraitPredicate, Predicate, TraitPredicate,
-        TraitRef, Ty,
+        TraitRef, Ty, remove_error_marks,
     },
 };
 
@@ -120,8 +120,12 @@ impl<'db> Elaboratable<DbInterner<'db>> for PredicateObligation<'db> {
 }
 
 impl<'db, T: Copy> Obligation<'db, T> {
-    pub fn as_goal(&self) -> Goal<'db, T> {
-        Goal { param_env: self.param_env, predicate: self.predicate }
+    pub fn as_goal(&self, interner: DbInterner<'db>) -> Goal<'db, T>
+    where
+        T: TypeFoldable<DbInterner<'db>>,
+    {
+        let predicate = remove_error_marks(interner, self.predicate);
+        Goal { param_env: self.param_env, predicate }
     }
 }
 

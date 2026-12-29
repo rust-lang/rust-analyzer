@@ -32,7 +32,7 @@ use crate::{
     lower::lower_mutability,
     method_resolution::{self, CandidateId, MethodCallee, MethodError},
     next_solver::{
-        ClauseKind, FnSig, Ty, TyKind, TypeError,
+        ClauseKind, ErrorGuaranteed, FnSig, Ty, TyKind, TypeError,
         infer::{
             BoundRegionConversionTime, InferOk,
             traits::{Obligation, ObligationCause},
@@ -472,7 +472,7 @@ impl<'db> InferenceContext<'db> {
                     let result_ty = match &expected {
                         // We don't coerce to `()` so that if the match expression is a
                         // statement it's branches can have any consistent type.
-                        Expectation::HasType(ty) if *ty != self.types.types.unit => *ty,
+                        Expectation::HasType(ty) if !ty.is_unit() => *ty,
                         _ => self.table.next_ty_var((*expr).into()),
                     };
                     let mut coerce = CoerceMany::new(result_ty);
@@ -862,7 +862,11 @@ impl<'db> InferenceContext<'db> {
                 Ty::new_ref(self.interner(), self.types.regions.statik, arr, Mutability::Not)
             }
         };
-        let ty = self.insert_type_vars_shallow(ty);
+        let mut ty = self.insert_type_vars_shallow(ty);
+        // What we infer from an error is an error, too.
+        if self.has_error_operand(tgt_expr) {
+            ty = self.infcx().mark_from_error(ty);
+        }
         self.write_expr_ty(tgt_expr, ty);
         if self.table.resolve_vars_with_obligations(ty).is_never()
             && self.expr_guaranteed_to_constitute_read_for_never(tgt_expr, is_read)
@@ -871,6 +875,34 @@ impl<'db> InferenceContext<'db> {
             self.diverges = Diverges::Always;
         }
         ty
+    }
+
+    /// Whether rustc would infer an error type for `expr` because of the type of an operand.
+    fn has_error_operand(&self, expr: ExprId) -> bool {
+        // Errors taint us, so valid code doesn't have to pay for this.
+        if self.infcx().tainted_by_errors().is_none() {
+            return false;
+        }
+
+        let references_error = |expr| self.infcx().references_error(self.expr_ty(expr));
+        // These only look at the type itself, after autoderef.
+        let is_from_error = |expr| {
+            self.resolve_vars_if_possible(self.expr_ty(expr)).strip_references().is_from_error()
+        };
+        match self.store[expr] {
+            Expr::Field { expr, .. }
+            | Expr::MethodCall { receiver: expr, .. }
+            | Expr::Call { callee: expr, .. }
+            | Expr::Await { expr } => is_from_error(expr),
+            // Unlike in rustc, the type of an integer literal may be inferred from an error on the
+            // other side.
+            Expr::BinaryOp { lhs, rhs, op: Some(BinaryOp::ArithOp(_)) } => {
+                is_from_error(lhs) || is_from_error(rhs)
+            }
+            Expr::UnaryOp { expr, .. } | Expr::Cast { expr, .. } => references_error(expr),
+            Expr::Index { base, index } => references_error(base) || references_error(index),
+            _ => false,
+        }
     }
 
     fn infer_ref_expr(
@@ -1801,7 +1833,7 @@ impl<'db> InferenceContext<'db> {
             }
             // Failed to resolve, report diagnostic and try to resolve as call to field access or
             // assoc function
-            Err(_) => {
+            Err(error) => {
                 let field_with_same_name_exists =
                     match self.lookup_field(tgt_expr, receiver_ty, method_name) {
                         Some((ty, field_id, adjustments, _public)) => {
@@ -1838,13 +1870,19 @@ impl<'db> InferenceContext<'db> {
                     _ => None,
                 };
 
-                self.push_diagnostic(InferenceDiagnostic::UnresolvedMethodCall {
-                    expr: tgt_expr,
-                    receiver: receiver_ty.store(),
-                    name: method_name.clone(),
-                    field_with_same_name: field_with_same_name_exists.map(|it| it.store()),
-                    assoc_func_with_same_name: assoc_func_with_same_name.map(|it| it.def_id),
-                });
+                let is_receiver_known = !matches!(error, MethodError::ErrorReported);
+                if is_receiver_known {
+                    self.push_diagnostic(InferenceDiagnostic::UnresolvedMethodCall {
+                        expr: tgt_expr,
+                        receiver: receiver_ty.store(),
+                        name: method_name.clone(),
+                        field_with_same_name: field_with_same_name_exists.map(|it| it.store()),
+                        assoc_func_with_same_name: assoc_func_with_same_name.map(|it| it.def_id),
+                    });
+                    self.infcx().set_tainted_by_errors(ErrorGuaranteed);
+                } else {
+                    self.type_must_be_known_at_this_point(receiver.into());
+                }
 
                 let recovered = match assoc_func_with_same_name {
                     Some(it) => Some((
@@ -1866,24 +1904,31 @@ impl<'db> InferenceContext<'db> {
                         Some((field_ty, callable_sig, false))
                     }),
                 };
-                match recovered {
-                    Some((callee_ty, sig, strip_first)) => self.infer_method_call_as_call(
-                        tgt_expr,
-                        args,
-                        callee_ty,
-                        sig.inputs_and_output.inputs().get(strip_first as usize..).unwrap_or(&[]),
-                        sig.output(),
-                        &[],
-                        true,
-                        expected,
-                    ),
-                    None => {
+                let ty = match recovered {
+                    // If we don't know the receiver, this may be an unrelated function, so don't
+                    // check the arguments.
+                    Some((callee_ty, sig, strip_first)) if is_receiver_known => self
+                        .infer_method_call_as_call(
+                            tgt_expr,
+                            args,
+                            callee_ty,
+                            sig.inputs_and_output
+                                .inputs()
+                                .get(strip_first as usize..)
+                                .unwrap_or(&[]),
+                            sig.output(),
+                            &[],
+                            true,
+                            expected,
+                        ),
+                    _ => {
                         for &arg in args.iter() {
                             self.infer_expr_no_expect(arg, ExprIsRead::Yes);
                         }
-                        self.err_ty()
+                        recovered.map_or(self.err_ty(), |(_, sig, _)| sig.output())
                     }
-                }
+                };
+                self.infcx().mark_from_error(ty)
             }
         }
     }

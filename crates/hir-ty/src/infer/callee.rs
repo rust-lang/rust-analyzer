@@ -224,9 +224,7 @@ impl<'db> InferenceContext<'db> {
                 // If we end up with an inference variable which is not the hidden type of
                 // an opaque, emit an error.
                 if !autoderef.ctx().infcx().has_opaques_with_sub_unified_hidden_type(vid) => {
-                    autoderef
-                        .ctx()
-                        .type_must_be_known_at_this_point(callee_expr.into(), adjusted_ty);
+                    autoderef.ctx().type_must_be_known_at_this_point(callee_expr.into());
                     *error_reported = true;
                     return None;
                 }

@@ -103,7 +103,7 @@ impl<'db> ObligationStorage<'db> {
             self.overflowed.extend(
                 self.pending
                     .extract_if(.., |(o, stalled_on)| {
-                        let goal = o.as_goal();
+                        let goal = o.as_goal(infcx.interner);
                         let result = <&SolverContext<'db>>::from(infcx).evaluate_root_goal(
                             goal,
                             o.cause.span(),
@@ -177,7 +177,8 @@ impl<'db> FulfillmentCtxt<'db> {
                     return errors;
                 }
 
-                let goal = obligation.as_goal();
+                infcx.mark_projection_of_error(obligation.predicate);
+                let goal = obligation.as_goal(infcx.interner);
                 let delegate = <&SolverContext<'db>>::from(infcx);
                 if let Some(certainty) =
                     delegate.compute_goal_fast_path(goal, obligation.cause.span())
@@ -297,7 +298,7 @@ impl<'db> FulfillmentCtxt<'db> {
                 infcx.probe(|_| {
                     infcx
                         .visit_proof_tree(
-                            obl.as_goal(),
+                            obl.as_goal(infcx.interner),
                             &mut StalledOnCoroutines {
                                 stalled_coroutines,
                                 span: obl.cause.span(),

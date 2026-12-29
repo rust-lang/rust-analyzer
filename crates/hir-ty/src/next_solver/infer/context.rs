@@ -14,7 +14,7 @@ use crate::{
         Binder, Const, ConstKind, DbInterner, ErrorGuaranteed, GenericArgs, OpaqueTypeKey, Region,
         SolverDefId, Ty, TyKind,
         infer::opaque_types::{ProvisionalHiddenType, table::OpaqueTypeStorageEntries},
-        region_constraint,
+        region_constraint, remove_error_marks,
     },
 };
 
@@ -98,7 +98,7 @@ impl<'db> rustc_type_ir::InferCtxtLike for InferCtxt<'db> {
 
     fn opportunistic_resolve_ty_var(&self, vid: TyVid) -> Ty<'db> {
         match self.try_resolve_ty_var(vid) {
-            Ok(ty) => ty,
+            Ok(ty) => remove_error_marks(self.interner, ty),
             Err(_) => Ty::new_var(self.interner, self.root_var(vid)),
         }
     }

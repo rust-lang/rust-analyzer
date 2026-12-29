@@ -57,6 +57,25 @@ fn bar() {
     }
 
     #[test]
+    fn unrelated_unresolved_value() {
+        check_diagnostics(
+            r#"
+//- minicore: copy
+trait Trait {
+    type Assoc;
+}
+fn require_copy<T: Copy>(_: T) {}
+fn foo<T: Trait>(value: T::Assoc) {
+    unresolved();
+ // ^^^^^^^^^^ error: no such value in this scope
+    require_copy(value);
+ // ^^^^^^^^^^^^ error: the trait bound `<T as Trait>::Assoc: Copy` is not satisfied
+}
+        "#,
+        );
+    }
+
+    #[test]
     fn async_closure_does_not_trigger() {
         check_diagnostics(
             r#"

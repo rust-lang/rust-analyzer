@@ -1,7 +1,7 @@
 //! Infer context the next-trait-solver.
 
 use std::cell::{Cell, RefCell};
-use std::ops::Range;
+use std::ops::{ControlFlow, Range};
 use std::sync::Arc;
 
 pub use BoundRegionConversionTime::*;
@@ -14,7 +14,7 @@ use rustc_next_trait_solver::solve::{GoalEvaluation, SolverDelegateEvalExt};
 use rustc_type_ir::{
     ClosureKind, ConstVid, FloatVarValue, FloatVid, GenericArgKind, InferConst, InferTy,
     IntVarValue, IntVid, OutlivesPredicate, RegionVid, TermKind, TyVid, TypeFoldable, TypeFolder,
-    TypeSuperFoldable, TypeVisitableExt, UniverseIndex,
+    TypeSuperFoldable, TypeSuperVisitable, TypeVisitableExt, TypeVisitor, UniverseIndex,
     error::{ExpectedFound, TypeError},
     inherent::{Const as _, GenericArg as _, GenericArgs as _, IntoKind, Term as _, Ty as _},
 };
@@ -45,8 +45,8 @@ use super::{
     AliasTerm, Binder, CanonicalQueryInput, CanonicalVarValues, Const, ConstKind, DbInterner,
     ErrorGuaranteed, GenericArg, GenericArgs, OpaqueTypeKey, ParamEnv, PolyCoercePredicate,
     PolyExistentialProjection, PolyExistentialTraitRef, PolyFnSig, PolyRegionOutlivesPredicate,
-    PolySubtypePredicate, Region, SolverDefId, SubtypePredicate, Term, TraitRef, Ty, TyKind,
-    TypingMode,
+    PolySubtypePredicate, PredicateKind, Region, SolverDefId, SubtypePredicate, Term, TraitRef, Ty,
+    TyKind, TypingMode, remove_error_marks,
 };
 
 pub mod at;
@@ -405,11 +405,8 @@ impl<'db> InferCtxt<'db> {
         &self,
         obligation: &PredicateObligation<'db>,
     ) -> bool {
-        <&SolverContext<'db>>::from(self).root_goal_may_hold_opaque_types_jank(Goal::new(
-            self.interner,
-            obligation.param_env,
-            obligation.predicate,
-        ))
+        <&SolverContext<'db>>::from(self)
+            .root_goal_may_hold_opaque_types_jank(obligation.as_goal(self.interner))
     }
 
     pub(crate) fn insert_type_vars<T>(&self, ty: T) -> T
@@ -430,7 +427,8 @@ impl<'db> InferCtxt<'db> {
                 }
 
                 if ty.is_ty_error() {
-                    self.infcx.next_ty_var(Span::Dummy)
+                    self.infcx.set_tainted_by_errors(ErrorGuaranteed);
+                    self.infcx.mark_from_error(self.infcx.next_ty_var(Span::Dummy))
                 } else {
                     ty.super_fold_with(self)
                 }
@@ -442,6 +440,7 @@ impl<'db> InferCtxt<'db> {
                 }
 
                 if ct.is_ct_error() {
+                    self.infcx.set_tainted_by_errors(ErrorGuaranteed);
                     self.infcx.next_const_var(Span::Dummy)
                 } else {
                     ct.super_fold_with(self)
@@ -454,6 +453,72 @@ impl<'db> InferCtxt<'db> {
         }
 
         ty.fold_with(&mut Folder { infcx: self })
+    }
+
+    /// Marks `ty`, and everything in it, as coming from an error. If it is not known yet, this marks
+    /// the type that we will infer for it.
+    pub(crate) fn mark_from_error(&self, ty: Ty<'db>) -> Ty<'db> {
+        struct Marker<'db>(DbInterner<'db>);
+        impl<'db> TypeFolder<DbInterner<'db>> for Marker<'db> {
+            fn cx(&self) -> DbInterner<'db> {
+                self.0
+            }
+
+            fn fold_ty(&mut self, ty: Ty<'db>) -> Ty<'db> {
+                let is_closure = matches!(
+                    ty.kind(),
+                    TyKind::Closure(..) | TyKind::CoroutineClosure(..) | TyKind::Coroutine(..)
+                );
+                // The args of closures are a part of their identity, so don't change them.
+                let ty = if is_closure { ty } else { ty.super_fold_with(self) };
+                ty.mark_from_error()
+            }
+        }
+
+        let ty = self.shallow_resolve(ty);
+        if let Some(vid) = ty.ty_vid() {
+            self.inner.borrow_mut().type_variables().mark_as_error(vid);
+        }
+        ty.fold_with(&mut Marker(self.interner))
+    }
+
+    /// The type of a projection is an error if the projection references one. Mark it before we
+    /// evaluate `predicate`, because the trait solver doesn't see the marks.
+    pub(crate) fn mark_projection_of_error(&self, predicate: Predicate<'db>) {
+        if let PredicateKind::AliasRelate(lhs, rhs, _) = predicate.kind().skip_binder() {
+            for (projection, term) in [(lhs, rhs), (rhs, lhs)] {
+                if let Some(ty) = term.as_type()
+                    && ty.is_ty_var()
+                    && self.references_error(projection)
+                {
+                    self.mark_from_error(ty);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn is_error_var(&self, vid: TyVid) -> bool {
+        self.inner.borrow_mut().type_variables().is_error(vid)
+    }
+
+    /// Whether `value` contains an error, or a type that came from one.
+    pub(crate) fn references_error<T: TypeFoldable<DbInterner<'db>>>(&self, value: T) -> bool {
+        struct FindError<'a, 'db>(&'a InferCtxt<'db>);
+        impl<'db> TypeVisitor<DbInterner<'db>> for FindError<'_, 'db> {
+            type Result = ControlFlow<()>;
+
+            fn visit_ty(&mut self, ty: Ty<'db>) -> Self::Result {
+                if ty.is_from_error() || ty.ty_vid().is_some_and(|vid| self.0.is_error_var(vid)) {
+                    ControlFlow::Break(())
+                } else {
+                    ty.super_visit_with(self)
+                }
+            }
+        }
+
+        // Every error taints us, so valid code doesn't have to pay for this.
+        self.tainted_by_errors().is_some()
+            && self.resolve_vars_if_possible(value).visit_with(&mut FindError(self)).is_break()
     }
 
     /// Evaluates whether the predicate can be satisfied in the given
@@ -583,6 +648,7 @@ impl<'db> InferCtxt<'db> {
     /// See the comment on `GeneralAutoderef::overloaded_deref_ty`
     /// for more details.
     pub fn goal_may_hold_opaque_types_jank(&self, goal: Goal<'db, Predicate<'db>>) -> bool {
+        let goal = remove_error_marks(self.interner, goal);
         <&SolverContext<'db>>::from(self).root_goal_may_hold_opaque_types_jank(goal)
     }
 
@@ -943,6 +1009,11 @@ impl<'db> InferCtxt<'db> {
     }
 
     pub fn shallow_resolve(&self, ty: Ty<'db>) -> Ty<'db> {
+        let resolved = self.shallow_resolve_inner(ty);
+        if ty.is_from_error() { resolved.mark_from_error() } else { resolved }
+    }
+
+    fn shallow_resolve_inner(&self, ty: Ty<'db>) -> Ty<'db> {
         if let TyKind::Infer(v) = ty.kind() {
             match v {
                 InferTy::TyVar(v) => {
@@ -1077,7 +1148,8 @@ impl<'db> InferCtxt<'db> {
     where
         T: TypeFoldable<DbInterner<'db>>,
     {
-        if let Err(guar) = value.error_reported() {
+        // Unlike rustc, ignore lifetime errors, because we have them also in valid code.
+        if let Err(guar) = value.non_region_error_reported() {
             self.set_tainted_by_errors(guar);
         }
         if !value.has_non_region_infer() {
