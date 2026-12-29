@@ -6,6 +6,7 @@
 use hir_def::{
     AdtId, AssocItemId, BuiltinDeriveImplId, DefWithBodyId, EnumVariantId, ExpressionStoreOwnerId,
     FieldId, FunctionId, GenericDefId, GenericParamId, ImplId, ModuleDefId, VariantId,
+    builtin_derive::BuiltinDeriveImplMethod,
     hir::{BindingId, LabelId},
     item_scope::ItemInNs as ItemInNsId,
 };
@@ -268,6 +269,12 @@ impl From<BuiltinDeriveImplId> for crate::Impl {
 impl From<hir_def::FunctionId> for crate::Function {
     fn from(value: hir_def::FunctionId) -> Self {
         crate::Function { id: AnyFunctionId::FunctionId(value) }
+    }
+}
+
+impl From<(BuiltinDeriveImplId, BuiltinDeriveImplMethod)> for Function {
+    fn from((impl_, method): (BuiltinDeriveImplId, BuiltinDeriveImplMethod)) -> Self {
+        Self { id: AnyFunctionId::BuiltinDeriveImplMethod { method, impl_ } }
     }
 }
 
