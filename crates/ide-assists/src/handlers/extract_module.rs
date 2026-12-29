@@ -289,6 +289,9 @@ impl Module {
         //get updated by ADT section given below or if it is not, then we dont need to do any operation
 
         for item in &self.body_items {
+            if item.syntax().parent().and_then(ast::AssocItemList::cast).is_some() {
+                continue;
+            }
             match_ast! {
                 match (item.syntax()) {
                     ast::Adt(it) => {
@@ -1911,5 +1914,71 @@ mod modname {
 }
             ",
         )
+    }
+
+    #[test]
+    fn test_do_not_qualify_assoc_item() {
+        check_assist(
+            extract_module,
+            r#"
+struct Foo;
+impl Foo {
+    fn foo(&self) {}
+    $0fn bar(&self) {}$0
+}
+fn main() {
+    Foo.foo();
+    Foo.bar();
+    Foo::bar(&Foo);
+}
+"#,
+            r#"
+struct Foo;
+impl Foo {
+    fn foo(&self) {}
+}
+
+mod modname {
+    use super::Foo;
+
+    impl Foo {
+        pub(crate) fn bar(&self) {}
+    }
+}
+fn main() {
+    Foo.foo();
+    Foo.bar();
+    Foo::bar(&Foo);
+}
+"#,
+        );
+    }
+
+    #[test]
+    #[ignore = "FIXME Maybe it needs to be refactored as speculative execution or semantic import"]
+    fn test_do_not_qualify_re_export() {
+        check_assist(
+            extract_module,
+            r#"
+struct Foo;
+mod foo {
+    pub(crate) use super::Foo;
+}
+fn main() {
+    foo::Foo;
+}
+"#,
+            r#"
+mod modname {
+    pub(crate) struct Foo;
+}
+mod foo {
+    pub(crate) use super::modname::Foo;
+}
+fn main() {
+    foo::Foo;
+}
+"#,
+        );
     }
 }
