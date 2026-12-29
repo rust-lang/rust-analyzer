@@ -3,7 +3,7 @@
 use crate::{
     AstToken, Direction, SyntaxElement, SyntaxKind, SyntaxNode, SyntaxToken, T,
     algo::neighbor,
-    ast::{self, AstNode, HasGenericParams, HasName, edit::IndentLevel},
+    ast::{self, AstNode, HasGenericParams, HasName, HasTypeBounds, edit::IndentLevel},
     syntax_editor::{Position, SyntaxEditor},
 };
 
@@ -56,7 +56,9 @@ impl GetOrCreateWhereClause for ast::Impl {
 
 impl GetOrCreateWhereClause for ast::Trait {
     fn where_clause_position(&self) -> Option<Position> {
-        if let Some(gpl) = self.generic_param_list() {
+        if let Some(tbl) = self.type_bound_list() {
+            Some(Position::after(tbl.syntax()))
+        } else if let Some(gpl) = self.generic_param_list() {
             Some(Position::after(gpl.syntax()))
         } else if let Some(name) = self.name() {
             Some(Position::after(name.syntax()))
