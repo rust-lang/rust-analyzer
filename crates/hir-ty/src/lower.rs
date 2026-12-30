@@ -72,11 +72,11 @@ use crate::{
         AliasTy, Binder, BoundConst, BoundExistentialPredicates, BoundTy, BoundVarKinds,
         BoundVariableKind, Clause, ClauseKind, Clauses, Const, ConstKind, DbInterner, DefaultAny,
         EarlyBinder, EarlyParamRegion, ErrorGuaranteed, FnSigKind, FxIndexMap, GenericArg,
-        GenericArgKind, GenericArgs, ParamConst, ParamEnv, PatList, Pattern, PolyFnSig, Predicate,
-        Region, RegionKind, StoredClauses, StoredConst, StoredEarlyBinder, StoredGenericArg,
-        StoredGenericArgs, StoredPolyFnSig, StoredTraitRef, StoredTy, TraitPredicate, TraitRef, Ty,
-        Tys, UnevaluatedConstKind, Unnormalized, abi::Safety, default_types, mk_param,
-        util::BottomUpFolder,
+        GenericArgKind, GenericArgs, ParamConst, ParamEnv, PatList, Pattern, PolyFnSig,
+        PolyTraitRef, Predicate, Region, RegionKind, StoredClauses, StoredConst, StoredEarlyBinder,
+        StoredGenericArg, StoredPolyFnSig, StoredPolyTraitRef, StoredTraitRef, StoredTy,
+        TraitPredicate, TraitRef, Ty, Tys, UnevaluatedConstKind, Unnormalized, abi::Safety,
+        default_types, mk_param, util::BottomUpFolder,
     },
 };
 
@@ -2087,12 +2087,12 @@ impl SupertraitsInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum AssocTypeShorthandResolution {
-    Resolved(StoredEarlyBinder<(TypeAliasId, StoredGenericArgs)>),
+    Resolved(StoredEarlyBinder<(TypeAliasId, StoredPolyTraitRef)>),
     Ambiguous {
         /// If one resolution belongs to a sub-trait and one to a supertrait, this contains
         /// the sub-trait's resolution. This can be `None` if there is no trait inheritance
         /// relationship between the resolutions.
-        sub_trait_resolution: Option<StoredEarlyBinder<(TypeAliasId, StoredGenericArgs)>>,
+        sub_trait_resolution: Option<StoredEarlyBinder<(TypeAliasId, StoredPolyTraitRef)>>,
     },
     NotFound,
     Cycle,
@@ -2135,7 +2135,6 @@ fn resolve_type_param_assoc_type_shorthand(
     );
     let interner = ctx.interner;
     let generics = generics.get().unwrap();
-    let param_ty = Ty::new_param(interner, param, generics.type_or_const_param_idx(param.into()));
 
     let mut this_trait_resolution = None;
     if let GenericDefId::TraitId(containing_trait) = param.parent()
@@ -2145,8 +2144,9 @@ fn resolve_type_param_assoc_type_shorthand(
         if let Some(assoc_type) =
             containing_trait.trait_items(db).associated_type_by_name(&assoc_name)
         {
-            let args = GenericArgs::identity_for_item(interner, containing_trait.into());
-            this_trait_resolution = Some(StoredEarlyBinder::bind((assoc_type, args.store())));
+            let trait_ref = Binder::dummy(TraitRef::identity(interner, containing_trait.into()));
+            this_trait_resolution =
+                Some(StoredEarlyBinder::bind((assoc_type, StoredPolyTraitRef::new(trait_ref))));
         }
     }
 
@@ -2178,8 +2178,13 @@ fn resolve_type_param_assoc_type_shorthand(
                 continue;
             }
 
-            let bounded_trait_ref =
-                ctx.lower_trait_ref_from_resolved_path(bounded_trait, param_ty, false, Span::Dummy);
+            let Some(bounded_trait_ref) =
+                ctx.ty_ctx().lower_where_predicate(pred, true).find_map(|(clause, _)| {
+                    Some(clause.as_trait_clause()?.map_bound(|it| it.trait_ref))
+                })
+            else {
+                continue;
+            };
             // Now, search from the start on the *bounded* trait like if we wrote `Self::Assoc`. Eventually, we'll get
             // the correct trait ref (or a cycle).
             let lookup_on_bounded_trait = resolve_type_param_assoc_type_shorthand(
@@ -2204,13 +2209,21 @@ fn resolve_type_param_assoc_type_shorthand(
                 }
                 AssocTypeShorthandResolution::Cycle => return AssocTypeShorthandResolution::Cycle,
             };
-            let (assoc_type, args) = assoc_type_and_args
-                .get_with(|(assoc_type, args)| (*assoc_type, args.as_ref()))
+            let (assoc_type, declared_trait_ref) = assoc_type_and_args
+                .get_with(|(assoc_type, trait_ref)| (*assoc_type, trait_ref.get(interner)))
                 .skip_binder();
-            let args = EarlyBinder::bind(args)
-                .instantiate(interner, bounded_trait_ref.args)
-                .skip_norm_wip();
-            let current_result = StoredEarlyBinder::bind((assoc_type, args.store()));
+            let Some(super_trait_ref) =
+                instantiate_supertrait_ref(interner, declared_trait_ref, bounded_trait_ref)
+            else {
+                continue;
+            };
+            let current_result = StoredEarlyBinder::bind((
+                assoc_type,
+                // Anonymize so `for<'a> Foo<'a>` and `for<'b> Foo<'b>` are
+                // equal, following rustc:
+                // https://github.com/rust-lang/rust/blob/4e13eb8305391180246adb00ee4908edc28175fa/compiler/rustc_infer/src/traits/util.rs#L121
+                StoredPolyTraitRef::new(interner.anonymize_bound_vars(super_trait_ref)),
+            ));
             if let Some(this_trait_resolution) = &this_trait_resolution {
                 if *this_trait_resolution == current_result {
                     continue;
@@ -3186,28 +3199,40 @@ fn fn_sig_for_enum_variant_constructor(
     ctor_signature(db, def.into(), def.lookup(db).parent.into())
 }
 
+fn instantiate_supertrait_ref<'db>(
+    interner: DbInterner<'db>,
+    super_trait_ref: PolyTraitRef<'db>,
+    trait_ref: PolyTraitRef<'db>,
+) -> Option<PolyTraitRef<'db>> {
+    let clause: Clause<'db> = super_trait_ref.upcast(interner);
+    let Some(trait_clause) = clause.instantiate_supertrait(interner, trait_ref).as_trait_clause()
+    else {
+        never!("instantiating a supertrait should preserve the trait clause");
+        return None;
+    };
+    Some(trait_clause.map_bound(|it| it.trait_ref))
+}
+
 pub(crate) fn associated_type_by_name_including_super_traits_allow_ambiguity<'db>(
     db: &'db dyn HirDatabase,
-    trait_ref: TraitRef<'db>,
+    trait_ref: PolyTraitRef<'db>,
     name: Name,
-) -> Option<(TypeAliasId, GenericArgs<'db>)> {
+) -> Option<(TypeAliasId, PolyTraitRef<'db>)> {
     let (AssocTypeShorthandResolution::Resolved(assoc_type)
     | AssocTypeShorthandResolution::Ambiguous { sub_trait_resolution: Some(assoc_type) }) =
         resolve_type_param_assoc_type_shorthand(
             db,
-            trait_ref.def_id.0.into(),
-            TypeParamId::trait_self(trait_ref.def_id.0),
+            trait_ref.def_id().0.into(),
+            TypeParamId::trait_self(trait_ref.def_id().0),
             name.clone(),
         )
     else {
         return None;
     };
-    let (assoc_type, trait_args) = assoc_type
-        .get_with(|(assoc_type, trait_args)| (*assoc_type, trait_args.as_ref()))
-        .skip_binder();
     let interner = DbInterner::new_no_crate(db);
-    Some((
-        assoc_type,
-        EarlyBinder::bind(trait_args).instantiate(interner, trait_ref.args).skip_norm_wip(),
-    ))
+    let (assoc_type, declared_trait_ref) = assoc_type
+        .get_with(|(assoc_type, trait_ref)| (*assoc_type, trait_ref.get(interner)))
+        .skip_binder();
+    let super_trait_ref = instantiate_supertrait_ref(interner, declared_trait_ref, trait_ref)?;
+    Some((assoc_type, super_trait_ref))
 }

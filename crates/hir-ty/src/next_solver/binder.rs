@@ -4,8 +4,8 @@ use salsa::SalsaValue;
 
 use crate::next_solver::{
     Binder, Clauses, DbInterner, EarlyBinder, FnSig, FnSigKind, GenericArg, PolyFnSig,
-    StoredBoundVarKinds, StoredClauses, StoredGenericArg, StoredGenericArgs, StoredTy, StoredTys,
-    TraitRef, Ty,
+    PolyTraitRef, StoredBoundVarKinds, StoredClauses, StoredGenericArg, StoredGenericArgs,
+    StoredTy, StoredTys, TraitRef, Ty,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, SalsaValue)]
@@ -129,5 +129,24 @@ impl StoredTraitRef {
     #[inline]
     pub fn get<'db>(&'db self, interner: DbInterner<'db>) -> TraitRef<'db> {
         TraitRef::new_from_args(interner, self.def_id.into(), self.args.as_ref())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, SalsaValue)]
+pub struct StoredPolyTraitRef {
+    bound_vars: StoredBoundVarKinds,
+    trait_ref: StoredTraitRef,
+}
+
+impl StoredPolyTraitRef {
+    #[inline]
+    pub fn new(trait_ref: PolyTraitRef<'_>) -> Self {
+        let bound_vars = trait_ref.bound_vars().store();
+        Self { bound_vars, trait_ref: StoredTraitRef::new(trait_ref.skip_binder()) }
+    }
+
+    #[inline]
+    pub fn get<'db>(&'db self, interner: DbInterner<'db>) -> PolyTraitRef<'db> {
+        Binder::bind_with_vars(self.trait_ref.get(interner), self.bound_vars.as_ref())
     }
 }

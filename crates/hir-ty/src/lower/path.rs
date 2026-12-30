@@ -15,7 +15,7 @@ use hir_def::{
     },
     resolver::{ResolveValueResult, TypeNs, ValueNs},
     signatures::{TraitFlags, TraitSignature},
-    type_ref::{TypeRef, TypeRefId},
+    type_ref::{TypeBound, TypeRef, TypeRefId},
 };
 use rustc_type_ir::{
     AliasTerm, AliasTy, AliasTyKind,
@@ -35,7 +35,7 @@ use crate::{
     },
     next_solver::{
         AliasTermKind, Binder, Clause, Const, DbInterner, EarlyBinder, GenericArg, GenericArgs,
-        Predicate, ProjectionPredicate, Region, TraitRef, Ty,
+        Predicate, ProjectionPredicate, Region, TraitRef, Ty, infer::BoundRegionConversionTime,
     },
 };
 
@@ -489,7 +489,7 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
         let def = self.ctx.generic_def;
         let segment = self.current_or_prev_segment;
         let assoc_name = segment.name;
-        let (assoc_type, trait_args) = match res {
+        let (assoc_type, trait_ref) = match res {
             Some(TypeNs::GenericParam(param)) => {
                 let AssocTypeShorthandResolution::Resolved(assoc_type) =
                     super::resolve_type_param_assoc_type_shorthand(
@@ -505,7 +505,7 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
                     return self.ctx.types.types.error;
                 };
                 assoc_type
-                    .get_with(|(assoc_type, trait_args)| (*assoc_type, trait_args.as_ref()))
+                    .get_with(|(assoc_type, trait_ref)| (*assoc_type, trait_ref.get(interner)))
                     .skip_binder()
             }
             Some(TypeNs::SelfType(impl_)) => {
@@ -527,18 +527,31 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
                     });
                     return self.ctx.types.types.error;
                 };
-                let (assoc_type, trait_args) = assoc_type
-                    .get_with(|(assoc_type, trait_args)| (*assoc_type, trait_args.as_ref()))
+                let (assoc_type, trait_ref) = assoc_type
+                    .get_with(|(assoc_type, trait_ref)| (*assoc_type, trait_ref.get(interner)))
                     .skip_binder();
                 (
                     assoc_type,
-                    EarlyBinder::bind(trait_args)
+                    EarlyBinder::bind(trait_ref)
                         .instantiate(interner, impl_trait.args)
                         .skip_norm_wip(),
                 )
             }
             _ => return self.ctx.types.types.error,
         };
+
+        let trait_ref = if let Some(trait_ref) = trait_ref.no_bound_vars() {
+            trait_ref
+        } else if let Some(table) = self.ctx.infer_vars.as_mut().and_then(|it| it.as_table()) {
+            table.infer_ctxt.instantiate_binder_with_fresh_vars(
+                span,
+                BoundRegionConversionTime::AssocTypeProjection(assoc_type.into()),
+                trait_ref,
+            )
+        } else {
+            return self.ctx.types.types.error;
+        };
+        let trait_args = trait_ref.args;
 
         // FIXME: `substs_from_path_segment()` pushes `TyKind::Error` for every parent
         // generic params. It's inefficient to splice the `Substitution`s, so we may want
@@ -896,13 +909,23 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
             args_and_bindings.bindings.iter().enumerate().flat_map(move |(binding_idx, binding)| {
                 let found = associated_type_by_name_including_super_traits_allow_ambiguity(
                     self.ctx.db,
-                    trait_ref,
+                    Binder::bind_with_vars(trait_ref, self.ctx.peek_bound_vars()),
                     binding.name.clone(),
                 );
-                let (associated_ty, super_trait_args) = match found {
+                let (associated_ty, super_trait_ref) = match found {
                     None => return SmallVec::new(),
                     Some(t) => t,
                 };
+
+                // Lower the binding under the binder that includes both this
+                // trait and the supertrait, using larger indices for the
+                // supertrait's variables.
+                let old_bound_vars = std::mem::replace(
+                    &mut self.ctx.bound_vars.last_mut().unwrap().1,
+                    super_trait_ref.bound_vars(),
+                );
+
+                let super_trait_args = super_trait_ref.skip_binder().args;
                 let args =
                     self.with_lifetime_elision(LifetimeElisionKind::AnonymousReportError, |this| {
                         // FIXME: `substs_from_path_segment()` pushes `TyKind::Error` for every parent
@@ -971,6 +994,13 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
                     })
                 }
                 for bound in binding.bounds.iter() {
+                    // FIXME: Add support for nested binders in `lower_type_bound()`.
+                    if matches!(bound, TypeBound::ForLifetime(..))
+                        && self.ctx.peek_bound_vars() != old_bound_vars
+                    {
+                        continue;
+                    }
+
                     predicates.extend(
                         self.ctx
                             .lower_type_bound(
@@ -988,6 +1018,7 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
                             .map(|(pred, _)| (pred, GenericPredicateSource::AssocTyBound)),
                     );
                 }
+                self.ctx.bound_vars.last_mut().unwrap().1 = old_bound_vars;
                 predicates
             })
         })
