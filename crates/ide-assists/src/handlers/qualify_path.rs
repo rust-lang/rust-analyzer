@@ -90,6 +90,8 @@ pub(crate) fn qualify_path(acc: &mut Assists, ctx: &AssistContext<'_, '_>) -> Op
         ))
     });
 
+    let replace_range = crate::utils::cover_edit_range(ctx.source_file().syntax(), range);
+
     let group_label = group_label(candidate);
     for import in proposed_imports {
         acc.add_group(
@@ -98,9 +100,9 @@ pub(crate) fn qualify_path(acc: &mut Assists, ctx: &AssistContext<'_, '_>) -> Op
             label(ctx.db(), candidate, &import, current_edition),
             range,
             |builder| {
-                let editor = builder.make_editor(&syntax_under_caret);
+                let editor = builder.make_editor(&replace_range.start().parent().unwrap());
                 qualify_candidate.qualify(
-                    |replace_with: String| builder.replace(range, replace_with),
+                    replace_range.clone(),
                     &editor,
                     &import.import_path,
                     import.item_to_import,
@@ -123,32 +125,49 @@ pub(crate) enum QualifyCandidate<'db> {
 impl QualifyCandidate<'_> {
     pub(crate) fn qualify(
         &self,
-        mut replacer: impl FnMut(String),
+        replace: std::ops::RangeInclusive<syntax::SyntaxElement>,
         editor: &SyntaxEditor,
         import: &hir::ModPath,
         item: hir::ItemInNs,
         edition: Edition,
     ) {
+        let make = editor.make();
         let import = mod_path_to_ast_with_factory(editor.make(), import, edition);
+        let replacer = |nodes: &[&syntax::SyntaxNode]| {
+            editor.replace_all(replace, nodes.iter().map(|&node| node.clone().into()).collect());
+        };
+
         match self {
             QualifyCandidate::QualifierStart(path, generics) => {
                 let generics = generics.as_ref().map_or_else(String::new, ToString::to_string);
                 let suffix =
                     path.segments().skip(1).map(|s| s.to_string()).collect::<Vec<_>>().join("::");
-                replacer(format!("{import}{generics}::{suffix}"));
+                let new_path = make.path_from_text(&format!("{import}{generics}::{suffix}"));
+                replacer(&[new_path.syntax()]);
             }
-            QualifyCandidate::UnqualifiedName(generics) => {
-                let generics = generics.as_ref().map_or_else(String::new, ToString::to_string);
-                replacer(format!("{import}{generics}"));
+            QualifyCandidate::UnqualifiedName(None) => {
+                replacer(&[import.syntax()]);
+            }
+            QualifyCandidate::UnqualifiedName(Some(generics)) => {
+                replacer(&[import.syntax(), generics.syntax()]);
             }
             QualifyCandidate::TraitAssocItem(qualifier, segment) => {
-                replacer(format!("<{qualifier} as {import}>::{segment}"));
+                let type_anchor = make.path_segment_ty(
+                    make.ty_path(qualifier.clone()).into(),
+                    Some(make.ty_path(import)),
+                );
+                let new_path = make.path_from_segments([type_anchor, segment.clone()], false);
+                replacer(&[new_path.syntax()]);
             }
             QualifyCandidate::TraitMethod(db, mcall_expr) => {
-                Self::qualify_trait_method(db, mcall_expr, editor, import, item);
+                if let Some(it) = Self::qualify_trait_method(db, mcall_expr, editor, import, item) {
+                    replacer(&[it.syntax()]);
+                }
             }
             QualifyCandidate::ImplMethod(db, mcall_expr, hir_fn) => {
-                Self::qualify_fn_call(db, mcall_expr, editor, import, hir_fn);
+                if let Some(it) = Self::qualify_fn_call(db, mcall_expr, editor, import, hir_fn) {
+                    replacer(&[it.syntax()]);
+                }
             }
         }
     }
@@ -159,7 +178,7 @@ impl QualifyCandidate<'_> {
         editor: &SyntaxEditor,
         import: ast::Path,
         hir_fn: &hir::Function,
-    ) -> Option<()> {
+    ) -> Option<ast::CallExpr> {
         let make = editor.make();
         let receiver = mcall_expr.receiver()?;
         let method_name = mcall_expr.name_ref()?;
@@ -179,9 +198,9 @@ impl QualifyCandidate<'_> {
             };
             let call_path = make.path_from_text(&format!("{import}::{method_name}{generics}"));
             let call_expr = make.expr_call(make.expr_path(call_path), arg_list);
-            editor.replace(mcall_expr.syntax(), call_expr.syntax());
+            return Some(call_expr);
         }
-        Some(())
+        None
     }
 
     fn qualify_trait_method(
@@ -190,7 +209,7 @@ impl QualifyCandidate<'_> {
         editor: &SyntaxEditor,
         import: ast::Path,
         item: hir::ItemInNs,
-    ) -> Option<()> {
+    ) -> Option<ast::CallExpr> {
         let trait_method_name = mcall_expr.name_ref()?;
         let trait_ = item_as_trait(db, item)?;
         let method = find_trait_method(db, trait_, &trait_method_name)?;
@@ -827,6 +846,47 @@ mod test_mod {
 fn main() {
     let test_struct = test_mod::TestStruct {};
     test_mod::TestTrait::test_method(&test_struct)
+}
+"#,
+        );
+        check_assist(
+            qualify_path,
+            r#"
+macro_rules! identity { ($($t:tt)*) => { $($t)* }; }
+mod test_mod {
+    pub trait TestTrait {
+        fn test_method(&self);
+    }
+    pub struct TestStruct {}
+    impl TestTrait for TestStruct {
+        fn test_method(&self) {}
+    }
+}
+
+fn main() {
+    let test_struct = test_mod::TestStruct {};
+    identity! {
+        test_struct.test_meth$0od()
+    }
+}
+"#,
+            r#"
+macro_rules! identity { ($($t:tt)*) => { $($t)* }; }
+mod test_mod {
+    pub trait TestTrait {
+        fn test_method(&self);
+    }
+    pub struct TestStruct {}
+    impl TestTrait for TestStruct {
+        fn test_method(&self) {}
+    }
+}
+
+fn main() {
+    let test_struct = test_mod::TestStruct {};
+    identity! {
+        test_mod::TestTrait::test_method(&test_struct)
+    }
 }
 "#,
         );

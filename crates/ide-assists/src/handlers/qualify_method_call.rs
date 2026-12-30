@@ -33,12 +33,12 @@ use crate::{
 // }
 // ```
 pub(crate) fn qualify_method_call(acc: &mut Assists, ctx: &AssistContext<'_, '_>) -> Option<()> {
-    let name: ast::NameRef = ctx.find_node_at_offset()?;
+    let name: ast::NameRef = ctx.find_node_at_offset_with_descend()?;
     let call = name.syntax().parent().and_then(ast::MethodCallExpr::cast)?;
 
     let ident = name.ident_token()?;
 
-    let range = call.syntax().text_range();
+    let range = crate::utils::original_range_in(ctx.file_id(), &ctx.sema, call.syntax())?;
     let resolved_call = ctx.sema.resolve_method_call(&call)?;
 
     let current_module = ctx.sema.scope(call.syntax())?.module();
@@ -53,14 +53,21 @@ pub(crate) fn qualify_method_call(acc: &mut Assists, ctx: &AssistContext<'_, '_>
     )?;
 
     let qualify_candidate = QualifyCandidate::ImplMethod(ctx.sema.db, call.clone(), resolved_call);
+    let replace_range = crate::utils::cover_edit_range(ctx.source_file().syntax(), range);
 
     acc.add(
         AssistId::refactor_rewrite("qualify_method_call"),
         format!("Qualify `{ident}` method call"),
         range,
         |builder| {
-            let editor = builder.make_editor(call.syntax());
-            qualify_candidate.qualify(|_| {}, &editor, &receiver_path, item_in_ns, current_edition);
+            let editor = builder.make_editor(&replace_range.start().parent().unwrap());
+            qualify_candidate.qualify(
+                replace_range,
+                &editor,
+                &receiver_path,
+                item_in_ns,
+                current_edition,
+            );
             builder.add_file_edits(ctx.vfs_file_id(), editor);
         },
     );
@@ -259,6 +266,41 @@ impl Foo {
 fn main() {
     let foo = Foo {};
     Foo::foo::<()>(&foo)
+}
+"#,
+        );
+    }
+
+    #[test]
+    fn struct_method_in_macro() {
+        check_assist(
+            qualify_method_call,
+            r#"
+macro_rules! identity { ($($t:tt)*) => { $($t)* }; }
+struct Foo;
+impl Foo {
+    fn foo(&self) {}
+}
+
+fn main() {
+    let foo = Foo {};
+    identity!(
+        foo.fo$0o()
+    )
+}
+"#,
+            r#"
+macro_rules! identity { ($($t:tt)*) => { $($t)* }; }
+struct Foo;
+impl Foo {
+    fn foo(&self) {}
+}
+
+fn main() {
+    let foo = Foo {};
+    identity!(
+        Foo::foo(&foo)
+    )
 }
 "#,
         );
