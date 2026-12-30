@@ -146,7 +146,7 @@ impl<'db> NormalizationFolder<'_, 'db> {
             self.fulfill_cx
                 .drain_stalled_obligations_for_coroutines(self.at.infcx)
                 .into_iter()
-                .map(|obl| obl.as_goal()),
+                .map(|obl| obl.as_goal(self.at.infcx.interner)),
         );
 
         let errors = self.fulfill_cx.collect_remaining_errors(self.at.infcx);

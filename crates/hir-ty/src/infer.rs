@@ -101,9 +101,9 @@ use crate::{
     },
     method_resolution::CandidateId,
     next_solver::{
-        AliasTy, Const, ConstKind, DbInterner, GenericArgs, Region, StoredFnSig, StoredGenericArg,
-        StoredGenericArgs, StoredTerm, StoredTy, StoredTys, Term, TermRefIdPacked, Ty, TyKind, Tys,
-        UnevaluatedConstKind,
+        AliasTy, Const, ConstKind, DbInterner, ErrorGuaranteed, GenericArgs, Region, StoredFnSig,
+        StoredGenericArg, StoredGenericArgs, StoredTerm, StoredTy, StoredTys, Term,
+        TermRefIdPacked, Ty, TyKind, Tys, UnevaluatedConstKind,
         abi::Safety,
         default_types,
         infer::{InferCtxt, ObligationInspector, traits::ObligationCause},
@@ -1386,7 +1386,6 @@ pub(crate) struct InferenceContext<'db> {
     deferred_call_resolutions: FxHashMap<ExprId, Vec<DeferredCallResolution<'db>>>,
 
     diagnostics: Diagnostics,
-    vars_emitted_type_must_be_known_for: FxHashSet<Term<'db>>,
 
     defined_anon_consts: RefCell<ThinVec<AnonConstId<'db>>>,
 }
@@ -1470,7 +1469,6 @@ impl<'db> InferenceContext<'db> {
             breakables: Vec::new(),
             deferred_cast_checks: Vec::new(),
             diagnostics: Diagnostics::default(),
-            vars_emitted_type_must_be_known_for: FxHashSet::default(),
             deferred_call_resolutions: FxHashMap::default(),
             defined_anon_consts: RefCell::new(ThinVec::new()),
             lowering_mode,
@@ -1651,7 +1649,6 @@ impl<'db> InferenceContext<'db> {
             tuple_field_accesses_rev,
             diagnostics,
             types,
-            vars_emitted_type_must_be_known_for,
             ..
         } = self;
         let diagnostics = diagnostics.finish();
@@ -1683,8 +1680,7 @@ impl<'db> InferenceContext<'db> {
         *result_defined_anon_consts = self.defined_anon_consts.into_inner();
         result_defined_anon_consts.shrink_to_fit();
 
-        let mut resolver =
-            WriteBackCtxt::new(table, diagnostics, vars_emitted_type_must_be_known_for);
+        let mut resolver = WriteBackCtxt::new(table, diagnostics);
 
         skipped_ref_pats.shrink_to_fit();
         for ty in type_of_expr.values_mut() {
@@ -1851,16 +1847,7 @@ impl<'db> InferenceContext<'db> {
     /// cannot be inferred. Therefore, we choose a middle ground: refresh the type,
     /// but if we return a new var, mark it so that no diagnostics will be issued on it.
     fn insert_type_vars_shallow(&mut self, ty: Ty<'db>) -> Ty<'db> {
-        if ty.is_ty_error() {
-            let var = self.table.next_ty_var(Span::Dummy);
-
-            // Suppress future errors on this var. Add more things here when we add more diagnostics.
-            self.vars_emitted_type_must_be_known_for.insert(var.into());
-
-            var
-        } else {
-            ty
-        }
+        if ty.is_ty_error() { self.insert_type_vars(ty) } else { ty }
     }
 
     fn infer_body(&mut self, body_expr: ExprId) {
@@ -2134,7 +2121,7 @@ impl<'db> InferenceContext<'db> {
         ty: Ty<'db>,
     ) -> Ty<'db> {
         let result = self.table.try_structurally_resolve_type(node.into(), ty);
-        if result.is_ty_var() { self.type_must_be_known_at_this_point(node, ty) } else { result }
+        if result.is_ty_var() { self.type_must_be_known_at_this_point(node) } else { result }
     }
 
     pub(crate) fn innermost_tail_expr(&self, mut expr: ExprId) -> ExprId {
@@ -2221,16 +2208,14 @@ impl<'db> InferenceContext<'db> {
         result.unwrap_or(self.types.types.error)
     }
 
-    pub(crate) fn type_must_be_known_at_this_point(
-        &mut self,
-        node: ExprOrPatIdPacked,
-        ty: Ty<'db>,
-    ) -> Ty<'db> {
-        if self.vars_emitted_type_must_be_known_for.insert(ty.into()) {
+    pub(crate) fn type_must_be_known_at_this_point(&mut self, node: ExprOrPatIdPacked) -> Ty<'db> {
+        // Like rustc, don't ask for type annotations after any other error.
+        if self.infcx().tainted_by_errors().is_none() {
             self.push_diagnostic(InferenceDiagnostic::TypeMustBeKnown {
                 at_point: node.into(),
                 top_term: None,
             });
+            self.infcx().set_tainted_by_errors(ErrorGuaranteed);
         }
         self.types.types.error
     }

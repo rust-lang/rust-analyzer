@@ -152,6 +152,249 @@ fn consume() -> Option<()> {
 }
 
 #[test]
+fn no_mismatches_after_unresolved_value_was_constrained() {
+    check_no_mismatches(
+        r#"
+fn main() {
+    let x = unresolved();
+    let _: () = x;
+    let _: i32 = x;
+}
+"#,
+    );
+    check_no_mismatches(
+        r#"
+fn main() {
+    let mut x = unresolved();
+    let mut y = 42_u32;
+    y = x;
+    x = false;
+}
+"#,
+    );
+    // The error goes through coercions.
+    check_no_mismatches(
+        r#"
+fn same<T>(v: T) -> T { v }
+
+fn main() {
+    let x = unresolved();
+    let _: () = x;
+    [0, x];
+    [x, 0];
+    let y = { x };
+    let _: i32 = y;
+    let y = if true { x } else { x };
+    let _: i32 = y;
+    let y = same(x);
+    let _: i32 = y;
+}
+"#,
+    );
+    // The error is nested inside other types, and goes through a coercion.
+    check_no_mismatches(
+        r#"
+struct Token { id: u32 }
+
+fn take(_: &u64) {}
+fn take_other(_: &u8) {}
+
+fn main() {
+    let mut id = unresolved();
+    take(&id);
+    take_other(&mut id);
+    Token { id };
+}
+"#,
+    );
+    // The error is nested inside other types, and we have already inferred a primitive type for it.
+    check_no_mismatches(
+        r#"
+//- minicore: iterator, option
+struct Wrapper<T>(T);
+impl<T> Wrapper<T> {
+    fn get(self) -> T { self.0 }
+}
+
+fn take(_: &u32) {}
+
+fn main() {
+    let x = unresolved();
+    take(&x);
+    let (y, _) = (x, 0);
+    let _: i32 = y;
+    let _: i32 = Wrapper(x).get();
+    let mut y = None;
+    y = Some(x);
+    let _: Option<i32> = y;
+    for y in [x, x] {
+        let _: i32 = y;
+    }
+}
+"#,
+    );
+    // The error goes through the trait solver.
+    check_no_mismatches(
+        r#"
+trait Trait { type Assoc; }
+struct S<T>(T);
+impl<T> Trait for S<T> { type Assoc = T; }
+
+fn project<T: Trait>(_: T) -> T::Assoc { loop {} }
+
+fn main() {
+    let x = unresolved();
+    let y = project(S(x));
+    let _: () = x;
+    let _: i32 = y;
+}
+"#,
+    );
+    check_no_mismatches(
+        r#"
+//- minicore: iterator
+struct Iter<T>(T);
+impl<T> Iterator for Iter<T> { type Item = T; }
+
+fn main() {
+    let x = unresolved();
+    for y in Iter(x) {
+        let _: () = y;
+    }
+    let _: i32 = x;
+}
+"#,
+    );
+    check_no_mismatches(
+        r#"
+fn foo(x: Unresolved) {
+    let _: () = x;
+    let _: i32 = x;
+}
+"#,
+    );
+}
+
+#[test]
+fn no_mismatches_with_results_of_unresolved_value() {
+    check_no_mismatches(
+        r#"
+//- minicore: add, builtin_impls, deref, index, slice, range, iterator, option
+struct S { f: u8 }
+impl S {
+    fn method(&self) -> u8 { self.f }
+}
+fn take(_: &S) {}
+
+fn main(arr: &[u8]) {
+    let x = unresolved();
+    take(&x);
+    let _: i32 = x.f;
+    let _: i32 = x.method();
+
+    let x = unresolved();
+    let _: &u8 = x;
+    let _: i32 = *x;
+    let _: i32 = *x as u8;
+    let _: i32 = *x + 1;
+    let _: i32 = 1 + *x;
+
+    let x = unresolved();
+    let _: usize = x;
+    let _: i32 = arr[x..];
+
+    let x = unresolved();
+    let _: fn() -> u8 = x;
+    let _: i32 = x();
+}
+"#,
+    );
+    // The type of the literal comes from the error.
+    check_no_mismatches(
+        r#"
+fn main() {
+    let x = unresolved();
+    let y = if true { 0 } else { x };
+    let _: u32 = y;
+    let _: u64 = y;
+}
+"#,
+    );
+    // The error is destructured.
+    check_no_mismatches(
+        r#"
+//- minicore: option
+enum E { A(u8), B }
+struct S(u8, u8);
+
+fn main() {
+    let x = unresolved();
+    let _: Option<E> = x;
+    match x {
+        Some(S(1, _)) => {}
+        Some(E::B) => {}
+        _ => {}
+    }
+
+    let x = unresolved();
+    let _: (u8, E) = x;
+    let (a, b) = x;
+    let _: i32 = a;
+    let _: i32 = b;
+}
+"#,
+    );
+}
+
+#[test]
+fn unresolved_value_assigned_to_itself() {
+    check_no_mismatches(
+        r#"
+//- minicore: option
+fn main() {
+    let mut x = unresolved();
+    x = Some(x);
+    x = [x];
+    x = &x;
+
+    let mut f = unresolved();
+    f = |y| f(y);
+}
+"#,
+    );
+}
+
+#[test]
+fn genuine_mismatches_are_kept_next_to_unresolved_values() {
+    check(
+        r#"
+fn main() {
+    let x = unresolved();
+    let _: () = x;
+    let _: i32 = x;
+    let _: i32 = ();
+              // ^^ expected i32, got ()
+}
+
+fn assigned() {
+    let x = unresolved();
+    let mut y = 42_u32;
+    y = x;
+    let _: i32 = y;
+              // ^ expected i32, got u32
+}
+
+fn other_element() {
+    let x = unresolved();
+    let (_, y) = (x, 42_u32);
+    let _: i32 = y;
+              // ^ expected i32, got u32
+}
+"#,
+    );
+}
+
+#[test]
 fn method_call_on_field() {
     check(
         r#"

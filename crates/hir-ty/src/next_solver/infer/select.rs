@@ -20,6 +20,7 @@ use crate::{
             traits::{Obligation, ObligationCause, PredicateObligation, TraitObligation},
         },
         inspect::{InspectCandidate, InspectGoal, ProofTreeVisitor},
+        remove_error_marks,
     },
 };
 
@@ -263,7 +264,11 @@ impl<'db> InferCtxt<'db> {
         obligation: &TraitObligation<'db>,
     ) -> SelectionResult<'db, Selection<'db>> {
         self.visit_proof_tree(
-            Goal::new(self.interner, obligation.param_env, obligation.predicate),
+            Goal::new(
+                self.interner,
+                obligation.param_env,
+                remove_error_marks(self.interner, obligation.predicate),
+            ),
             &mut Select { span: obligation.cause.span() },
         )
         .break_value()

@@ -1148,3 +1148,36 @@ fn main() {
 "#,
     );
 }
+
+#[test]
+fn unresolved_values_are_still_inferred_after_coercion() {
+    check_types(
+        r#"
+//- minicore: index
+fn foo(condition: bool) {
+    let x = unresolved();
+    let y = if condition { x[0] } else { x[1] };
+    let _: u8 = y;
+              //^ u8
+}
+        "#,
+    );
+}
+
+#[test]
+fn closure_from_unresolved_value_is_not_coerced_to_fn_pointer() {
+    check_types(
+        r#"
+//- minicore: fn
+fn foo(condition: bool) {
+    let x = unresolved();
+    let f = |it: u8| it;
+    let mut g = f;
+    g = x;
+    let y = if condition { f } else { x };
+    y;
+  //^ impl Fn(u8) -> u8
+}
+        "#,
+    );
+}

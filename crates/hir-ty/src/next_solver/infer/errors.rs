@@ -198,7 +198,7 @@ fn fulfillment_error_for_stalled<'db>(
 ) -> FulfillmentError<'db> {
     let (code, refine_obligation) = infcx.probe(|_| {
         match <&SolverContext<'db>>::from(infcx).evaluate_root_goal(
-            root_obligation.as_goal(),
+            root_obligation.as_goal(infcx.interner),
             root_obligation.cause.span(),
             None,
         ) {
@@ -281,7 +281,7 @@ fn find_best_leaf_obligation<'db>(
                 parent_trait_obligations: Vec::new(),
             };
             infcx
-                .visit_proof_tree(obligation.as_goal(), &mut visitor)
+                .visit_proof_tree(obligation.as_goal(infcx.interner), &mut visitor)
                 .break_value()
                 .ok_or(())
                 // walk around the fact that the cause in `Obligation` is ignored by folders so that

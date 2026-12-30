@@ -89,7 +89,12 @@ impl<'db> InferCtxt<'db> {
         if let TyKind::Infer(InferTy::TyVar(generalized_vid)) = generalized_ty.kind() {
             self.inner.borrow_mut().type_variables().equate(target_vid, generalized_vid);
         } else {
-            self.inner.borrow_mut().type_variables().instantiate(target_vid, generalized_ty);
+            let ty = if self.is_error_var(target_vid) {
+                self.mark_from_error(generalized_ty)
+            } else {
+                generalized_ty
+            };
+            self.inner.borrow_mut().type_variables().instantiate(target_vid, ty);
         }
 
         // See the comment on `Generalization::has_unconstrained_ty_var`.
@@ -562,6 +567,7 @@ impl<'db> TypeRelation<DbInterner<'db>> for Generalizer<'_, 'db> {
 
             _ => relate::structurally_relate_tys(self, t, t),
         }?;
+        let g = if t.is_from_error() { g.mark_from_error() } else { g };
 
         self.cache.insert((t, self.ambient_variance, self.in_alias), g);
         Ok(g)

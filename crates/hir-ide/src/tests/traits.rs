@@ -5429,3 +5429,50 @@ fn foo<T: Foo>(v: T::Assoc) {
     "#,
     );
 }
+
+#[test]
+fn type_param_inferred_for_unresolved_value_implements_traits() {
+    check_types(
+        r#"
+//- minicore: iterator, add
+trait Trait { type Assoc; }
+fn assoc<T: Trait>(_: T) -> T::Assoc { loop {} }
+
+fn foo<T: Trait<Assoc = i32> + Iterator<Item = u8> + core::ops::Add<Output = T>>() {
+    let x = unresolved();
+    let _: T = x;
+    assoc(x);
+  //^^^^^^^^ i32
+    x + x;
+  //^^^^^ T
+    for y in x {
+      //^ u8
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn primitive_type_inferred_for_unresolved_value_implements_traits() {
+    check_types(
+        r#"
+trait Trait<T> { type Assoc; }
+impl Trait<()> for u32 { type Assoc = u8; }
+impl<T> Trait<T> for T { type Assoc = u8; }
+
+fn project<T, U: Trait<T>>(_: T, _: U) -> U::Assoc { loop {} }
+
+fn main() {
+    let x = unresolved();
+    let _: u32 = x;
+    let y = project((), x);
+    y;
+  //^ u8
+    let y = project(0_u32, x);
+    y;
+  //^ u8
+}
+        "#,
+    );
+}

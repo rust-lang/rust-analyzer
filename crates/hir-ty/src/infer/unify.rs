@@ -248,7 +248,7 @@ impl<'db> InferenceTable<'db> {
                 subtyping,
             };
 
-            let goal = obligation.as_goal();
+            let goal = obligation.as_goal(self.interner());
             self.infer_ctxt.visit_proof_tree(goal, &mut visitor);
         }
 
@@ -542,6 +542,13 @@ impl<'db> InferenceTable<'db> {
     fn emit_trait_errors(&mut self, diagnostics: &mut ThinVec<InferenceDiagnostic>) {
         diagnostics.extend(std::mem::take(&mut self.trait_errors).into_iter().filter_map(
             |error| {
+                let (NextSolverError::TrueError(obligation)
+                | NextSolverError::Ambiguity(obligation)
+                | NextSolverError::Overflow(obligation)) = &error;
+                if self.infer_ctxt.references_error(obligation.predicate) {
+                    return None;
+                }
+
                 let error = error.into_fulfillment_error(&self.infer_ctxt);
                 SolverDiagnostic::from_fulfillment_error(&error)
                     .map(InferenceDiagnostic::SolverDiagnostic)
@@ -573,7 +580,7 @@ pub(super) mod resolve_completely {
         infer::unify::InferenceTable,
         next_solver::{
             Const, ConstKind, DbInterner, DefaultAny, GenericArg, Goal, Predicate, Region, Term,
-            TermKind, Ty, TyKind,
+            Ty, TyKind,
             infer::{resolve::ReplaceInferWithError, traits::ObligationCause},
             normalize::deeply_normalize_with_skipped_universes_and_ambiguous_coroutine_goals,
         },
@@ -591,32 +598,13 @@ pub(super) mod resolve_completely {
         pub(crate) fn new(
             table: InferenceTable<'db>,
             diagnostics: ThinVec<InferenceDiagnostic>,
-            vars_emitted_type_must_be_known_for: FxHashSet<Term<'db>>,
         ) -> Self {
-            let spans_emitted_type_must_be_known_for = vars_emitted_type_must_be_known_for
-                .into_iter()
-                .filter_map(|term| match term.kind() {
-                    TermKind::Ty(ty) => match ty.kind() {
-                        TyKind::Infer(InferTy::TyVar(vid)) => {
-                            Some(table.infer_ctxt.type_var_span(vid))
-                        }
-                        _ => None,
-                    },
-                    TermKind::Const(ct) => match ct.kind() {
-                        ConstKind::Infer(InferConst::Var(vid)) => {
-                            table.infer_ctxt.const_var_span(vid)
-                        }
-                        _ => None,
-                    },
-                })
-                .collect();
-
             Self {
                 types: table.interner().default_types(),
                 table,
                 diagnostics,
                 has_errors: false,
-                spans_emitted_type_must_be_known_for,
+                spans_emitted_type_must_be_known_for: FxHashSet::default(),
             }
         }
 
@@ -650,7 +638,16 @@ pub(super) mod resolve_completely {
             // Ignore diagnostics made from resolving diagnostics.
             let mut diagnostics = std::mem::take(&mut self.diagnostics);
             diagnostics.retain_mut(|diagnostic| {
+                let is_about_error = !matches!(diagnostic, InferenceDiagnostic::TypedHole { .. })
+                    && self.table.infer_ctxt.references_error(
+                        self.table
+                            .resolve_vars_if_possible(diagnostic.clone())
+                            .fold_with(&mut ReplaceInferWithError::new(self.table.interner())),
+                    );
                 self.resolve_completely(diagnostic);
+                if is_about_error {
+                    return false;
+                }
 
                 if let InferenceDiagnostic::CannotBeDereferenced { found: ty, .. }
                 | InferenceDiagnostic::CannotImplicitlyDerefTraitObject { found: ty, .. }
@@ -687,7 +684,7 @@ pub(super) mod resolve_completely {
                 return;
             }
 
-            if span.is_dummy() {
+            if span.is_dummy() || self.ctx.table.infer_ctxt.tainted_by_errors().is_some() {
                 return;
             }
 
@@ -735,7 +732,8 @@ pub(super) mod resolve_completely {
                         self.ctx.types.types.error
                     }
                 },
-                _ => t.super_fold_with(self),
+                // Nothing outside of inference should see the marks.
+                _ => t.super_fold_with(self).without_error_mark(),
             }
         }
 
