@@ -489,7 +489,7 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
         let def = self.ctx.generic_def;
         let segment = self.current_or_prev_segment;
         let assoc_name = segment.name;
-        let (assoc_type, trait_args) = match res {
+        let (assoc_type, trait_ref) = match res {
             Some(TypeNs::GenericParam(param)) => {
                 let AssocTypeShorthandResolution::Resolved(assoc_type) =
                     super::resolve_type_param_assoc_type_shorthand(
@@ -505,7 +505,7 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
                     return self.ctx.types.types.error;
                 };
                 assoc_type
-                    .get_with(|(assoc_type, trait_args)| (*assoc_type, trait_args.as_ref()))
+                    .get_with(|(assoc_type, trait_ref)| (*assoc_type, trait_ref.get(interner)))
                     .skip_binder()
             }
             Some(TypeNs::SelfType(impl_)) => {
@@ -527,18 +527,19 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
                     });
                     return self.ctx.types.types.error;
                 };
-                let (assoc_type, trait_args) = assoc_type
-                    .get_with(|(assoc_type, trait_args)| (*assoc_type, trait_args.as_ref()))
+                let (assoc_type, trait_ref) = assoc_type
+                    .get_with(|(assoc_type, trait_ref)| (*assoc_type, trait_ref.get(interner)))
                     .skip_binder();
                 (
                     assoc_type,
-                    EarlyBinder::bind(trait_args)
+                    EarlyBinder::bind(trait_ref)
                         .instantiate(interner, impl_trait.args)
                         .skip_norm_wip(),
                 )
             }
             _ => return self.ctx.types.types.error,
         };
+        let trait_args = trait_ref.skip_binder().args;
 
         // FIXME: `substs_from_path_segment()` pushes `TyKind::Error` for every parent
         // generic params. It's inefficient to splice the `Substitution`s, so we may want

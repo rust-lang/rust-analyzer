@@ -74,8 +74,8 @@ use crate::{
         EarlyBinder, EarlyParamRegion, ErrorGuaranteed, FnSigKind, FxIndexMap, GenericArg,
         GenericArgKind, GenericArgs, ParamConst, ParamEnv, PatList, Pattern, PolyFnSig, Predicate,
         Region, RegionKind, StoredClauses, StoredConst, StoredEarlyBinder, StoredGenericArg,
-        StoredGenericArgs, StoredPolyFnSig, StoredTraitRef, StoredTy, TraitPredicate, TraitRef, Ty,
-        Tys, UnevaluatedConstKind, Unnormalized, abi::Safety, default_types, mk_param,
+        StoredPolyFnSig, StoredPolyTraitRef, StoredTraitRef, StoredTy, TraitPredicate, TraitRef,
+        Ty, Tys, UnevaluatedConstKind, Unnormalized, abi::Safety, default_types, mk_param,
         util::BottomUpFolder,
     },
 };
@@ -2087,12 +2087,12 @@ impl SupertraitsInfo {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum AssocTypeShorthandResolution {
-    Resolved(StoredEarlyBinder<(TypeAliasId, StoredGenericArgs)>),
+    Resolved(StoredEarlyBinder<(TypeAliasId, StoredPolyTraitRef)>),
     Ambiguous {
         /// If one resolution belongs to a sub-trait and one to a supertrait, this contains
         /// the sub-trait's resolution. This can be `None` if there is no trait inheritance
         /// relationship between the resolutions.
-        sub_trait_resolution: Option<StoredEarlyBinder<(TypeAliasId, StoredGenericArgs)>>,
+        sub_trait_resolution: Option<StoredEarlyBinder<(TypeAliasId, StoredPolyTraitRef)>>,
     },
     NotFound,
     Cycle,
@@ -2145,8 +2145,9 @@ fn resolve_type_param_assoc_type_shorthand(
         if let Some(assoc_type) =
             containing_trait.trait_items(db).associated_type_by_name(&assoc_name)
         {
-            let args = GenericArgs::identity_for_item(interner, containing_trait.into());
-            this_trait_resolution = Some(StoredEarlyBinder::bind((assoc_type, args.store())));
+            let trait_ref = Binder::dummy(TraitRef::identity(interner, containing_trait.into()));
+            this_trait_resolution =
+                Some(StoredEarlyBinder::bind((assoc_type, StoredPolyTraitRef::new(trait_ref))));
         }
     }
 
@@ -2204,13 +2205,16 @@ fn resolve_type_param_assoc_type_shorthand(
                 }
                 AssocTypeShorthandResolution::Cycle => return AssocTypeShorthandResolution::Cycle,
             };
-            let (assoc_type, args) = assoc_type_and_args
-                .get_with(|(assoc_type, args)| (*assoc_type, args.as_ref()))
+            let (assoc_type, declared_trait_ref) = assoc_type_and_args
+                .get_with(|(assoc_type, trait_ref)| (*assoc_type, trait_ref.get(interner)))
                 .skip_binder();
-            let args = EarlyBinder::bind(args)
+            let super_trait_ref = EarlyBinder::bind(declared_trait_ref.skip_binder())
                 .instantiate(interner, bounded_trait_ref.args)
                 .skip_norm_wip();
-            let current_result = StoredEarlyBinder::bind((assoc_type, args.store()));
+            let super_trait_ref =
+                Binder::bind_with_vars(super_trait_ref, ctx.ty_ctx().peek_bound_vars());
+            let current_result =
+                StoredEarlyBinder::bind((assoc_type, StoredPolyTraitRef::new(super_trait_ref)));
             if let Some(this_trait_resolution) = &this_trait_resolution {
                 if *this_trait_resolution == current_result {
                     continue;
@@ -3202,10 +3206,11 @@ pub(crate) fn associated_type_by_name_including_super_traits_allow_ambiguity<'db
     else {
         return None;
     };
-    let (assoc_type, trait_args) = assoc_type
-        .get_with(|(assoc_type, trait_args)| (*assoc_type, trait_args.as_ref()))
-        .skip_binder();
     let interner = DbInterner::new_no_crate(db);
+    let (assoc_type, declared_trait_ref) = assoc_type
+        .get_with(|(assoc_type, trait_ref)| (*assoc_type, trait_ref.get(interner)))
+        .skip_binder();
+    let trait_args = declared_trait_ref.skip_binder().args;
     Some((
         assoc_type,
         EarlyBinder::bind(trait_args).instantiate(interner, trait_ref.args).skip_norm_wip(),
