@@ -175,13 +175,29 @@ impl Request for ViewFileTextRequest {
 pub struct ViewCrateGraphParams {
     /// Include *all* crates, not just crates in the workspace.
     pub full: bool,
+    /// Also request a transitively reduced graph for display.
+    #[serde(default)]
+    pub include_reduced: bool,
+}
+
+#[derive(Deserialize, Serialize, Debug)]
+#[serde(untagged)]
+pub enum ViewCrateGraphResult {
+    Dot(String),
+    WithReduction { dot: String, reduced: String },
+}
+
+impl Default for ViewCrateGraphResult {
+    fn default() -> Self {
+        Self::Dot(String::new())
+    }
 }
 
 pub enum ViewCrateGraphRequest {}
 
 impl Request for ViewCrateGraphRequest {
     type Params = ViewCrateGraphParams;
-    type Result = String;
+    type Result = ViewCrateGraphResult;
     const METHOD: LspRequestMethod<'_> = LspRequestMethod::new("rust-analyzer/viewCrateGraph");
     const MESSAGE_DIRECTION: MessageDirection = MessageDirection::ClientToServer;
 }
@@ -972,6 +988,22 @@ impl Request for GetFailedObligationsRequest {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn crate_graph_reduction_is_opt_in() {
+        let params: ViewCrateGraphParams = serde_json::from_value(json!({"full": true})).unwrap();
+        assert!(!params.include_reduced);
+        assert_eq!(json!(ViewCrateGraphResult::Dot("graph".into())), "graph");
+
+        let params: ViewCrateGraphParams =
+            serde_json::from_value(json!({"full": false, "includeReduced": true})).unwrap();
+        assert!(params.include_reduced);
+        let result = ViewCrateGraphResult::WithReduction {
+            dot: "original".into(),
+            reduced: "simplified".into(),
+        };
+        assert_eq!(json!(result), json!({"dot": "original", "reduced": "simplified"}));
+    }
 
     #[test]
     fn cargo_runnable_round_trips() {

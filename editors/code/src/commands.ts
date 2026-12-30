@@ -866,16 +866,30 @@ function crateGraph(ctx: CtxInit, full: boolean): Cmd {
                 localResourceRoots: [outPath],
             },
         );
-        const params = {
-            full: full,
-        };
-        const client = ctx.client;
-        const dot = await client.sendRequest(ra.viewCrateGraph, params);
-        const scriptUri = panel.webview.asWebviewUri(
-            vscode.Uri.file(path.join(ctx.extensionPath, "out", "crate_graph.js")),
+        const graph = await ctx.client.sendRequest(ra.viewCrateGraph, {
+            full,
+            includeReduced: true,
+        });
+        const scriptUri = (file: string) =>
+            panel.webview
+                .asWebviewUri(vscode.Uri.joinPath(outPath, file))
+                .toString()
+                .replace(/&/g, "&amp;")
+                .replace(/"/g, "&quot;");
+        panel.webview.html = crateGraphHtml(
+            graph,
+            scriptUri("crate_graph.js"),
+            scriptUri("crate_graph_worker.js"),
         );
+    };
+}
 
-        const html = `
+function crateGraphHtml(
+    graph: ra.ViewCrateGraphResult,
+    scriptUri: string,
+    workerUri: string,
+): string {
+    return `
             <!DOCTYPE html>
             <meta charset="utf-8">
             <head>
@@ -890,17 +904,31 @@ function crateGraph(ctx: CtxInit, full: boolean): Cmd {
 
                     /* Invert the line colours for dark themes */
                     body:not(.vscode-light) .edge path { stroke: white; }
+                    #controls {
+                        position: fixed; top: 4px; right: 8px;
+                        box-sizing: border-box; max-width: calc(100vw - 16px);
+                        display: flex; align-items: center; gap: 8px; padding: 2px 6px;
+                        background: var(--vscode-editor-background);
+                        border: 1px solid var(--vscode-contrastBorder, transparent);
+                    }
+                    #controls [role="status"]:empty { display: none; }
+                    #controls [role="status"] { min-width: 0; overflow-wrap: anywhere; }
+                    #controls label { white-space: nowrap; flex-shrink: 0; }
+                    #controls .error { color: var(--vscode-errorForeground); }
                 </style>
             </head>
             <body>
-                <div id="graph"></div>
-                <script id="graph-data" type="application/json">${JSON.stringify(dot).replace(/</g, "\\u003c")}</script>
-                <script type="text/javascript" src="${scriptUri}"></script>
+                <div id="graph" data-worker-uri="${workerUri}"></div>
+                <div id="controls">
+                    <span role="status">Rendering…</span>
+                    <label title="Hide transitive dependencies and stagger leaf crates; copy always includes all dependencies">
+                        <input type="checkbox" checked> Simplify graph
+                    </label>
+                </div>
+                <script id="graph-data" type="application/json">${JSON.stringify(graph).replace(/</g, "\\u003c")}</script>
+                <script type="module" src="${scriptUri}"></script>
             </body>
             `;
-
-        panel.webview.html = html;
-    };
 }
 
 export function viewCrateGraph(ctx: CtxInit): Cmd {

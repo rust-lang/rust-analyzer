@@ -1,5 +1,5 @@
 <!---
-lsp/ext.rs hash: 99e704e0b058c690
+lsp/ext.rs hash: 192ed401fd0a7d91
 
 If you need to change the above hash to make the test pass, please check if you
 need to adjust this doc as well and ping this issue:
@@ -789,14 +789,18 @@ Returns a textual representation of the `ItemTree` of the currently open file, f
 ```typescript
 interface ViewCrateGraphParams {
     full: boolean,
+    includeReduced?: boolean,
 }
 ```
 
-**Response:** `string`
+**Response:** `string | { dot: string, reduced: string }`
 
-Renders rust-analyzer's crate graph as an SVG image.
+Returns the crate graph in Graphviz DOT format.
 
 If `full` is `true`, the graph includes non-workspace crates (crates.io dependencies as well as sysroot crates).
+
+If `includeReduced` is `true`, the server can also return a transitive reduction of the visible graph in `reduced`.
+The `dot` field preserves all direct dependencies. If the client omits the option or the reduction is unavailable, the response is the original DOT string.
 
 ## Expand Macro
 

@@ -37,7 +37,7 @@
     "scripts": {
         "vscode:prepublish": "npm run build-base -- --minify",
         "package": "vsce package -o rust-analyzer.vsix",
-        "build-base": "esbuild ./src/main.ts ./src/crate_graph.ts --bundle --outdir=out --external:vscode --format=cjs --platform=node --target=node24",
+        "build-base": "esbuild ./src/main.ts ./src/crate_graph.ts ./src/crate_graph_worker.ts --bundle --outdir=out --external:vscode --format=cjs --platform=node --target=node24",
         "build": "npm run build-base -- --sourcemap",
         "watch": "npm run build-base -- --sourcemap --watch",
         "format": "node --experimental-strip-types node_modules/prettier/bin/prettier.cjs . --write",
@@ -49,9 +49,9 @@
         "test": "node ./out/tests/runTests.js"
     },
     "dependencies": {
+        "@hpcc-js/wasm-graphviz": "^1.7.0",
         "anser": "^2.3.2",
         "d3": "^7.9.0",
-        "d3-graphviz": "^5.6.0",
         "jiti": "^2.4.2",
         "lodash": "^4.18.1",
         "vscode-languageclient": "^9.0.1"

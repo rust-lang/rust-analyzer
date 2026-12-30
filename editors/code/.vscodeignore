@@ -4,6 +4,7 @@
 !LICENSE
 !out/main.js
 !out/crate_graph.js
+!out/crate_graph_worker.js
 !package-lock.json
 !package.json
 !ra_syntax_tree.tmGrammar.json

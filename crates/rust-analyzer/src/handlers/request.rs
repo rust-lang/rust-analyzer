@@ -330,10 +330,18 @@ pub(crate) fn handle_discover_test(
 pub(crate) fn handle_view_crate_graph(
     snap: GlobalStateSnapshot,
     params: ViewCrateGraphParams,
-) -> anyhow::Result<String> {
+) -> anyhow::Result<lsp_ext::ViewCrateGraphResult> {
+    use lsp_ext::ViewCrateGraphResult::{Dot, WithReduction};
+
     let _p = tracing::info_span!("handle_view_crate_graph").entered();
-    let dot = snap.analysis.view_crate_graph(params.full)?;
-    Ok(dot)
+    if !params.include_reduced {
+        return Ok(Dot(snap.analysis.view_crate_graph(params.full)?));
+    }
+    let (dot, reduced) = snap.analysis.view_crate_graph_with_reduction(params.full)?;
+    Ok(match reduced {
+        Some(reduced) => WithReduction { dot, reduced },
+        None => Dot(dot),
+    })
 }
 
 pub(crate) fn handle_expand_macro(

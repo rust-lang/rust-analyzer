@@ -49,7 +49,7 @@ export const runFlycheck = new lc.NotificationType<{
 export const viewSyntaxTree = new lc.RequestType<ViewSyntaxTreeParams, string, void>(
     "rust-analyzer/viewSyntaxTree",
 );
-export const viewCrateGraph = new lc.RequestType<ViewCrateGraphParams, string, void>(
+export const viewCrateGraph = new lc.RequestType<ViewCrateGraphParams, ViewCrateGraphResult, void>(
     "rust-analyzer/viewCrateGraph",
 );
 export const viewFileText = new lc.RequestType<lc.TextDocumentIdentifier, string, void>(
@@ -177,7 +177,8 @@ export type SyntaxTreeParams = {
     range: lc.Range | null;
 };
 export type ViewSyntaxTreeParams = { textDocument: lc.TextDocumentIdentifier };
-export type ViewCrateGraphParams = { full: boolean };
+export type ViewCrateGraphParams = { full: boolean; includeReduced?: boolean };
+export type ViewCrateGraphResult = string | { dot: string; reduced: string };
 export type ViewItemTreeParams = { textDocument: lc.TextDocumentIdentifier };
 
 // experimental extensions

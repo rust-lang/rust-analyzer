@@ -445,6 +445,14 @@ impl Analysis {
         self.with_db(|db| view_crate_graph::view_crate_graph(db, full))
     }
 
+    /// Returns the original DOT and, when feasible, its transitive reduction for display.
+    pub fn view_crate_graph_with_reduction(
+        &self,
+        full: bool,
+    ) -> Cancellable<(String, Option<String>)> {
+        self.with_db(|db| view_crate_graph::view_crate_graph_with_reduction(db, full))
+    }
+
     pub fn fetch_crates(&self) -> Cancellable<FxIndexSet<CrateInfo>> {
         self.with_db(fetch_crates::fetch_crates)
     }
