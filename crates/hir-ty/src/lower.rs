@@ -3210,7 +3210,7 @@ pub(crate) fn associated_type_by_name_including_super_traits_allow_ambiguity<'db
     db: &'db dyn HirDatabase,
     trait_ref: PolyTraitRef<'db>,
     name: Name,
-) -> Option<(TypeAliasId, GenericArgs<'db>)> {
+) -> Option<(TypeAliasId, PolyTraitRef<'db>)> {
     let (AssocTypeShorthandResolution::Resolved(assoc_type)
     | AssocTypeShorthandResolution::Ambiguous { sub_trait_resolution: Some(assoc_type) }) =
         resolve_type_param_assoc_type_shorthand(
@@ -3227,5 +3227,5 @@ pub(crate) fn associated_type_by_name_including_super_traits_allow_ambiguity<'db
         .get_with(|(assoc_type, trait_ref)| (*assoc_type, trait_ref.get(interner)))
         .skip_binder();
     let super_trait_ref = instantiate_supertrait_ref(interner, declared_trait_ref, trait_ref)?;
-    Some((assoc_type, super_trait_ref.skip_binder().args))
+    Some((assoc_type, super_trait_ref))
 }

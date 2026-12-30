@@ -900,10 +900,20 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
                     Binder::bind_with_vars(trait_ref, self.ctx.peek_bound_vars()),
                     binding.name.clone(),
                 );
-                let (associated_ty, super_trait_args) = match found {
+                let (associated_ty, super_trait_ref) = match found {
                     None => return SmallVec::new(),
                     Some(t) => t,
                 };
+
+                // Lower the binding under the binder that includes both this
+                // trait and the supertrait, using larger indices for the
+                // supertrait's variables.
+                let old_bound_vars = std::mem::replace(
+                    &mut self.ctx.bound_vars.last_mut().unwrap().1,
+                    super_trait_ref.bound_vars(),
+                );
+
+                let super_trait_args = super_trait_ref.skip_binder().args;
                 let args =
                     self.with_lifetime_elision(LifetimeElisionKind::AnonymousReportError, |this| {
                         // FIXME: `substs_from_path_segment()` pushes `TyKind::Error` for every parent
@@ -989,6 +999,7 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
                             .map(|(pred, _)| (pred, GenericPredicateSource::AssocTyBound)),
                     );
                 }
+                self.ctx.bound_vars.last_mut().unwrap().1 = old_bound_vars;
                 predicates
             })
         })
