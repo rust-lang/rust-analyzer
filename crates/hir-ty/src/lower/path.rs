@@ -897,7 +897,7 @@ impl<'a, 'b, 'db> PathLoweringContext<'a, 'b, 'db> {
             args_and_bindings.bindings.iter().enumerate().flat_map(move |(binding_idx, binding)| {
                 let found = associated_type_by_name_including_super_traits_allow_ambiguity(
                     self.ctx.db,
-                    trait_ref,
+                    Binder::bind_with_vars(trait_ref, self.ctx.peek_bound_vars()),
                     binding.name.clone(),
                 );
                 let (associated_ty, super_trait_args) = match found {

@@ -72,11 +72,11 @@ use crate::{
         AliasTy, Binder, BoundConst, BoundExistentialPredicates, BoundTy, BoundVarKinds,
         BoundVariableKind, Clause, ClauseKind, Clauses, Const, ConstKind, DbInterner, DefaultAny,
         EarlyBinder, EarlyParamRegion, ErrorGuaranteed, FnSigKind, FxIndexMap, GenericArg,
-        GenericArgKind, GenericArgs, ParamConst, ParamEnv, PatList, Pattern, PolyFnSig, Predicate,
-        Region, RegionKind, StoredClauses, StoredConst, StoredEarlyBinder, StoredGenericArg,
-        StoredPolyFnSig, StoredPolyTraitRef, StoredTraitRef, StoredTy, TraitPredicate, TraitRef,
-        Ty, Tys, UnevaluatedConstKind, Unnormalized, abi::Safety, default_types, mk_param,
-        util::BottomUpFolder,
+        GenericArgKind, GenericArgs, ParamConst, ParamEnv, PatList, Pattern, PolyFnSig,
+        PolyTraitRef, Predicate, Region, RegionKind, StoredClauses, StoredConst, StoredEarlyBinder,
+        StoredGenericArg, StoredPolyFnSig, StoredPolyTraitRef, StoredTraitRef, StoredTy,
+        TraitPredicate, TraitRef, Ty, Tys, UnevaluatedConstKind, Unnormalized, abi::Safety,
+        default_types, mk_param, util::BottomUpFolder,
     },
 };
 
@@ -2179,8 +2179,10 @@ fn resolve_type_param_assoc_type_shorthand(
                 continue;
             }
 
-            let bounded_trait_ref =
-                ctx.lower_trait_ref_from_resolved_path(bounded_trait, param_ty, false, Span::Dummy);
+            let bounded_trait_ref = Binder::bind_with_vars(
+                ctx.lower_trait_ref_from_resolved_path(bounded_trait, param_ty, false, Span::Dummy),
+                ctx.ty_ctx().peek_bound_vars(),
+            );
             // Now, search from the start on the *bounded* trait like if we wrote `Self::Assoc`. Eventually, we'll get
             // the correct trait ref (or a cycle).
             let lookup_on_bounded_trait = resolve_type_param_assoc_type_shorthand(
@@ -2208,11 +2210,11 @@ fn resolve_type_param_assoc_type_shorthand(
             let (assoc_type, declared_trait_ref) = assoc_type_and_args
                 .get_with(|(assoc_type, trait_ref)| (*assoc_type, trait_ref.get(interner)))
                 .skip_binder();
-            let super_trait_ref = EarlyBinder::bind(declared_trait_ref.skip_binder())
-                .instantiate(interner, bounded_trait_ref.args)
-                .skip_norm_wip();
-            let super_trait_ref =
-                Binder::bind_with_vars(super_trait_ref, ctx.ty_ctx().peek_bound_vars());
+            let Some(super_trait_ref) =
+                instantiate_supertrait_ref(interner, declared_trait_ref, bounded_trait_ref)
+            else {
+                continue;
+            };
             let current_result =
                 StoredEarlyBinder::bind((assoc_type, StoredPolyTraitRef::new(super_trait_ref)));
             if let Some(this_trait_resolution) = &this_trait_resolution {
@@ -3190,17 +3192,31 @@ fn fn_sig_for_enum_variant_constructor(
     ctor_signature(db, def.into(), def.lookup(db).parent.into())
 }
 
+fn instantiate_supertrait_ref<'db>(
+    interner: DbInterner<'db>,
+    super_trait_ref: PolyTraitRef<'db>,
+    trait_ref: PolyTraitRef<'db>,
+) -> Option<PolyTraitRef<'db>> {
+    let clause: Clause<'db> = super_trait_ref.upcast(interner);
+    let Some(trait_clause) = clause.instantiate_supertrait(interner, trait_ref).as_trait_clause()
+    else {
+        never!("instantiating a supertrait should preserve the trait clause");
+        return None;
+    };
+    Some(trait_clause.map_bound(|it| it.trait_ref))
+}
+
 pub(crate) fn associated_type_by_name_including_super_traits_allow_ambiguity<'db>(
     db: &'db dyn HirDatabase,
-    trait_ref: TraitRef<'db>,
+    trait_ref: PolyTraitRef<'db>,
     name: Name,
 ) -> Option<(TypeAliasId, GenericArgs<'db>)> {
     let (AssocTypeShorthandResolution::Resolved(assoc_type)
     | AssocTypeShorthandResolution::Ambiguous { sub_trait_resolution: Some(assoc_type) }) =
         resolve_type_param_assoc_type_shorthand(
             db,
-            trait_ref.def_id.0.into(),
-            TypeParamId::trait_self(trait_ref.def_id.0),
+            trait_ref.def_id().0.into(),
+            TypeParamId::trait_self(trait_ref.def_id().0),
             name.clone(),
         )
     else {
@@ -3210,9 +3226,6 @@ pub(crate) fn associated_type_by_name_including_super_traits_allow_ambiguity<'db
     let (assoc_type, declared_trait_ref) = assoc_type
         .get_with(|(assoc_type, trait_ref)| (*assoc_type, trait_ref.get(interner)))
         .skip_binder();
-    let trait_args = declared_trait_ref.skip_binder().args;
-    Some((
-        assoc_type,
-        EarlyBinder::bind(trait_args).instantiate(interner, trait_ref.args).skip_norm_wip(),
-    ))
+    let super_trait_ref = instantiate_supertrait_ref(interner, declared_trait_ref, trait_ref)?;
+    Some((assoc_type, super_trait_ref.skip_binder().args))
 }
