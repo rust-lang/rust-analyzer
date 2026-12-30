@@ -12,6 +12,8 @@ on:
 
 permissions: {}
 
+cache-mode: none
+
 env:
   CARGO_INCREMENTAL: 0
   CARGO_NET_RETRY: 10
@@ -215,7 +217,7 @@ jobs:
     if: ${{ github.repository == 'rust-lang/rust-analyzer' || github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     permissions:
-      contents: write
+      contents: write # Required by `$/.github/actions/github-release` to create a release on GitHub.
     needs: ["dist", "dist-x86_64-unknown-linux-musl"]
     steps:
       - name: Checkout repository
@@ -267,7 +269,7 @@ jobs:
     environment: publish-extension
     permissions:
       contents: read
-      id-token: write
+      id-token: write # Required by `ovsx` and `vsce` to get an OIDC token for Trusted Publishing.
     strategy:
       fail-fast: false
       matrix:
