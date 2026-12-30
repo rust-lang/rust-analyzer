@@ -3199,6 +3199,83 @@ fn f<'a>(_: fn() -> &'a dyn Trait<'a>) {}
 }
 
 #[test]
+fn normalize_projection_with_late_bound_lifetime() {
+    check_no_mismatches(
+        r#"
+trait Trait<'a> { type Input: Input; }
+trait Input { fn make(); }
+struct S<T>(T);
+impl<T: for<'a> Trait<'a>> S<T> {
+    fn eval<'a>() {
+        T::Input::make();
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn assoc_type_from_higher_ranked_supertrait() {
+    check_types(
+        r#"
+trait Sup<'a> { type Input; }
+trait Sub: for<'a> Sup<'a> { fn f(); }
+
+fn eval<T: Sub + for<'a> Sup<'a>>() {
+    let x: T::Input = loop {};
+    x;
+  //^ <T as Sup<'?>>::Input
+}
+
+impl<'a> Sup<'a> for () { type Input = u8; }
+impl Sub for () {
+    fn f() {
+        let x: Self::Input = loop {};
+        x;
+      //^ u8
+    }
+}
+"#,
+    );
+}
+
+#[test]
+fn assoc_type_binding_on_higher_ranked_supertrait() {
+    check_types(
+        r#"
+trait Sup<'a> { type Input; }
+trait Sub: for<'a> Sup<'a> {}
+trait Make<T> { fn make() -> T; }
+
+fn equality<T: Sub<Input = u8>>() {
+    let x: <T as Sup<'static>>::Input = loop {};
+    x;
+  //^ u8
+}
+
+fn bound<T: Sub<Input: Make<u8>>>() {
+    let x = <T as Sup<'static>>::Input::make();
+    x;
+  //^ u8
+}
+
+// FIXME: This should be `&u8`.
+fn higher_ranked_bound<T: Sub<Input: for<'b> Make<&'b u8>>>() {
+    let x = <T as Sup<'static>>::Input::make();
+    x;
+  //^ {unknown}
+}
+
+fn higher_ranked_bound_without_supertrait<T: for<'a> Sup<'a, Input: for<'b> Make<&'b u8>>>() {
+    let x = <T as Sup<'static>>::Input::make();
+    x;
+  //^ &'? u8
+}
+"#,
+    );
+}
+
+#[test]
 fn regression_23113() {
     check_no_mismatches(
         r#"

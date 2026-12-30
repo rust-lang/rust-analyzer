@@ -2135,7 +2135,6 @@ fn resolve_type_param_assoc_type_shorthand(
     );
     let interner = ctx.interner;
     let generics = generics.get().unwrap();
-    let param_ty = Ty::new_param(interner, param, generics.type_or_const_param_idx(param.into()));
 
     let mut this_trait_resolution = None;
     if let GenericDefId::TraitId(containing_trait) = param.parent()
@@ -2179,10 +2178,13 @@ fn resolve_type_param_assoc_type_shorthand(
                 continue;
             }
 
-            let bounded_trait_ref = Binder::bind_with_vars(
-                ctx.lower_trait_ref_from_resolved_path(bounded_trait, param_ty, false, Span::Dummy),
-                ctx.ty_ctx().peek_bound_vars(),
-            );
+            let Some(bounded_trait_ref) =
+                ctx.ty_ctx().lower_where_predicate(pred, true).find_map(|(clause, _)| {
+                    Some(clause.as_trait_clause()?.map_bound(|it| it.trait_ref))
+                })
+            else {
+                continue;
+            };
             // Now, search from the start on the *bounded* trait like if we wrote `Self::Assoc`. Eventually, we'll get
             // the correct trait ref (or a cycle).
             let lookup_on_bounded_trait = resolve_type_param_assoc_type_shorthand(
@@ -2215,8 +2217,13 @@ fn resolve_type_param_assoc_type_shorthand(
             else {
                 continue;
             };
-            let current_result =
-                StoredEarlyBinder::bind((assoc_type, StoredPolyTraitRef::new(super_trait_ref)));
+            let current_result = StoredEarlyBinder::bind((
+                assoc_type,
+                // Anonymize so `for<'a> Foo<'a>` and `for<'b> Foo<'b>` are
+                // equal, following rustc:
+                // https://github.com/rust-lang/rust/blob/4e13eb8305391180246adb00ee4908edc28175fa/compiler/rustc_infer/src/traits/util.rs#L121
+                StoredPolyTraitRef::new(interner.anonymize_bound_vars(super_trait_ref)),
+            ));
             if let Some(this_trait_resolution) = &this_trait_resolution {
                 if *this_trait_resolution == current_result {
                     continue;
