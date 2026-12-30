@@ -53,6 +53,7 @@ pub(crate) fn qualify_method_call(acc: &mut Assists, ctx: &AssistContext<'_, '_>
     )?;
 
     let qualify_candidate = QualifyCandidate::ImplMethod(ctx.sema.db, call.clone(), resolved_call);
+    let replace_range = call.syntax().clone().into()..=call.syntax().clone().into();
 
     acc.add(
         AssistId::refactor_rewrite("qualify_method_call"),
@@ -60,7 +61,13 @@ pub(crate) fn qualify_method_call(acc: &mut Assists, ctx: &AssistContext<'_, '_>
         range,
         |builder| {
             let editor = builder.make_editor(call.syntax());
-            qualify_candidate.qualify(|_| {}, &editor, &receiver_path, item_in_ns, current_edition);
+            qualify_candidate.qualify(
+                replace_range,
+                &editor,
+                &receiver_path,
+                item_in_ns,
+                current_edition,
+            );
             builder.add_file_edits(ctx.vfs_file_id(), editor);
         },
     );

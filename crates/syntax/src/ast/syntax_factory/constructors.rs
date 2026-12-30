@@ -545,6 +545,29 @@ impl SyntaxFactory {
         ast
     }
 
+    pub fn path_segment_ty(
+        &self,
+        type_ref: ast::Type,
+        trait_ref: Option<ast::PathType>,
+    ) -> ast::PathSegment {
+        let ast = make::path_segment_ty(type_ref.clone(), trait_ref.clone());
+        let anchor = ast.type_anchor().unwrap();
+
+        if let Some(mut mapping) = self.mappings() {
+            let mut builder = SyntaxMappingBuilder::new(anchor.syntax().clone());
+            builder.map_node(type_ref.syntax().clone(), anchor.self_ty().unwrap().syntax().clone());
+            if let Some(trait_ref) = trait_ref {
+                builder.map_node(
+                    trait_ref.syntax().clone(),
+                    anchor.trait_().unwrap().syntax().clone(),
+                );
+            }
+            builder.finish(&mut mapping);
+        }
+
+        ast
+    }
+
     pub fn tail_only_block_expr(&self, tail_expr: ast::Expr) -> ast::BlockExpr {
         let ast = make::tail_only_block_expr(tail_expr.clone());
 
