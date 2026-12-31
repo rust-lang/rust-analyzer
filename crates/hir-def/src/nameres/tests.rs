@@ -1,3 +1,4 @@
+mod assoc;
 mod globs;
 mod imports;
 mod incremental;

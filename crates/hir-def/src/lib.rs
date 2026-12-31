@@ -87,6 +87,7 @@ use crate::{
         assoc::{ImplItems, TraitItems},
         block_def_map, crate_def_map, crate_local_def_map,
         diagnostics::DefDiagnostics,
+        macro_styles_from_id,
     },
     signatures::{EnumVariants, InactiveEnumVariantCode, VariantFields},
 };
@@ -754,7 +755,7 @@ impl_from!(Macro2Id, MacroRulesId, ProcMacroId for MacroId);
 
 impl MacroId {
     pub fn is_attribute(self, db: &dyn SourceDatabase) -> bool {
-        matches!(self, MacroId::ProcMacroId(it) if it.lookup(db).kind == ProcMacroKind::Attr)
+        macro_styles_from_id(db, self).contains(MacroCallStyles::ATTR)
     }
 }
 
