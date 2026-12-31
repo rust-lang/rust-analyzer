@@ -807,7 +807,7 @@ impl<'a, 'db> CompletionContext<'a, 'db> {
         let sema = Semantics::new(db);
 
         let editioned_file_id = sema.attach_first_edition(file_id);
-        let original_file = sema.parse(editioned_file_id);
+        let original_file = sema.parse_for_completions(editioned_file_id);
 
         // Insert a fake ident to get a valid parse tree. We will use this file
         // to determine context, though the original_file will be used for

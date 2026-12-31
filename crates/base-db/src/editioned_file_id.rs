@@ -6,6 +6,7 @@ use std::hash::Hash;
 use salsa::Database;
 use span::Edition;
 use syntax::{SyntaxError, ast};
+use triomphe::Arc;
 use vfs::FileId;
 
 use crate::SourceDatabase;
@@ -24,6 +25,15 @@ impl EditionedFileId {
         let _p = tracing::info_span!("parse", ?self).entered();
         let (file_id, edition) = self.unpack(db);
         let text = db.file_text(file_id).text(db);
+        ast::SourceFile::parse(text, edition)
+    }
+    pub fn parse_for_completions(self, db: &dyn SourceDatabase) -> syntax::Parse<ast::SourceFile> {
+        let _p = tracing::info_span!("parse", ?self).entered();
+        let (file_id, edition) = self.unpack(db);
+        let text = {
+            let text = db.file_text(file_id).text(db);
+            if !str::is_empty(text) { text } else { &Arc::from(" ".to_string()) }
+        };
         ast::SourceFile::parse(text, edition)
     }
 
