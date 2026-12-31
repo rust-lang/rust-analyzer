@@ -474,6 +474,12 @@ impl<'db> SemanticsImpl<'db> {
         self.cache(tree.syntax().clone(), hir_file_id);
         tree
     }
+    pub fn parse_for_completions(&self, file_id: EditionedFileId) -> ast::SourceFile {
+        let hir_file_id = file_id.into();
+        let tree = file_id.parse_for_completions(self.db).tree();
+        self.cache(tree.syntax().clone(), hir_file_id);
+        tree
+    }
 
     /// If not crate is found for the file, try to return the last crate in topological order.
     pub fn first_crate(&self, file: FileId) -> Option<Crate> {

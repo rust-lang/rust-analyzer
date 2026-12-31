@@ -13294,22 +13294,6 @@ fn main() {
         deny_since: None,
     },
     Lint {
-        label: "once_cell_get_mut",
-        description: r##"# `once_cell_get_mut`
-
-
-
-The tracking issue for this feature is: [#121641]
-
-[#121641]: https://github.com/rust-lang/rust/issues/121641
-
-------------------------
-"##,
-        default_severity: Severity::Allow,
-        warn_since: None,
-        deny_since: None,
-    },
-    Lint {
         label: "once_cell_new_init",
         description: r##"# `once_cell_new_init`
 
@@ -16433,6 +16417,22 @@ The tracking issue for this feature is: [#155889]
         deny_since: None,
     },
     Lint {
+        label: "tcp_keepalive_options",
+        description: r##"# `tcp_keepalive_options`
+
+
+
+The tracking issue for this feature is: [#167283]
+
+[#167283]: https://github.com/rust-lang/rust/issues/167283
+
+------------------------
+"##,
+        default_severity: Severity::Allow,
+        warn_since: None,
+        deny_since: None,
+    },
+    Lint {
         label: "tcp_linger",
         description: r##"# `tcp_linger`
 
@@ -18017,6 +18017,22 @@ The tracking issue for this feature is: [#76923]
         deny_since: None,
     },
     Lint {
+        label: "unix_supplementary_groups",
+        description: r##"# `unix_supplementary_groups`
+
+
+
+The tracking issue for this feature is: [#166559]
+
+[#166559]: https://github.com/rust-lang/rust/issues/166559
+
+------------------------
+"##,
+        default_severity: Severity::Allow,
+        warn_since: None,
+        deny_since: None,
+    },
+    Lint {
         label: "unnamed_enum_variants",
         description: r##"# `unnamed_enum_variants`
 
@@ -18799,6 +18815,22 @@ The tracking issue for this feature is: [#32463]
 The tracking issue for this feature is: [#70436]
 
 [#70436]: https://github.com/rust-lang/rust/issues/70436
+
+------------------------
+"##,
+        default_severity: Severity::Allow,
+        warn_since: None,
+        deny_since: None,
+    },
+    Lint {
+        label: "write_bytes_volatile",
+        description: r##"# `write_bytes_volatile`
+
+
+
+The tracking issue for this feature is: [#167610]
+
+[#167610]: https://github.com/rust-lang/rust/issues/167610
 
 ------------------------
 "##,
