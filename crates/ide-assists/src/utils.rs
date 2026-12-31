@@ -38,6 +38,47 @@ use crate::{
 mod gen_trait_fn_body;
 pub(crate) mod ref_field_expr;
 
+pub(crate) fn replace_self_type(editor: &SyntaxEditor, root: &SyntaxNode, self_ty: &ast::Type) {
+    let self_tokens = root
+        .descendants_with_tokens()
+        .filter_map(NodeOrToken::into_token)
+        .filter(|tok| tok.kind() == SELF_TYPE_KW);
+    for self_tok in self_tokens {
+        // Nested impls and traits introduce their own `Self`.
+        if self_tok.parent_ancestors().any(|node| matches!(node.kind(), IMPL | TRAIT)) {
+            continue;
+        }
+        let replace_with = if !is_in_type_path(&self_tok)
+            && let Some(generic_arg_list) = self_ty.generic_arg_list()
+        {
+            // Strip the outer generic arg list and reparse, since turbofish-less
+            // generics aren't valid in expression position. The outermost
+            // `GenericArgList` text is unique within `self_ty`'s text (any inner generics
+            // are nested inside it), so `replacen(.., 1)` is safe.
+            let stripped = self_ty.syntax().text().to_string().replacen(
+                &generic_arg_list.syntax().text().to_string(),
+                "",
+                1,
+            );
+            editor.make().ty(&stripped).syntax().clone()
+        } else {
+            self_ty.syntax().clone()
+        };
+        editor.replace(self_tok, replace_with);
+    }
+}
+
+fn is_in_type_path(self_tok: &SyntaxToken) -> bool {
+    self_tok
+        .parent_ancestors()
+        .skip_while(|it| !ast::Path::can_cast(it.kind()))
+        .map_while(ast::Path::cast)
+        .last()
+        .and_then(|it| it.syntax().parent())
+        .and_then(ast::PathType::cast)
+        .is_some()
+}
+
 pub(crate) fn unwrap_trivial_block(block_expr: ast::BlockExpr) -> ast::Expr {
     extract_trivial_expression(&block_expr)
         .filter(|expr| !expr.syntax().text().contains_char('\n'))

@@ -13,12 +13,12 @@ use syntax::{
         edit::{AstNodeEdit, IndentLevel},
     },
     hacks::parse_expr_from_str,
-    syntax_editor::{Element, Position},
+    syntax_editor::{Element, Position, SyntaxEditor},
 };
 
 use crate::{
     AssistContext, AssistId, Assists,
-    utils::{cover_edit_range, is_body_const},
+    utils::{cover_edit_range, is_body_const, replace_self_type},
 };
 
 // Assist: extract_variable
@@ -248,6 +248,19 @@ pub(crate) fn extract_variable(acc: &mut Assists, ctx: &AssistContext<'_, '_>) -
                     }
                     _ => to_extract_no_ref.clone(),
                 };
+
+                // Nested items cannot refer to the enclosing impl's `Self`.
+                let initializer =
+                    if matches!(kind, ExtractionKind::Constant | ExtractionKind::Static)
+                        && let Some(imp) = place.ancestors().find_map(ast::Impl::cast)
+                        && let Some(self_ty) = imp.self_ty()
+                    {
+                        let (editor, expr) = SyntaxEditor::with_ast_node(&initializer);
+                        replace_self_type(&editor, expr.syntax(), &self_ty);
+                        ast::Expr::cast(editor.finish().new_root().clone()).unwrap()
+                    } else {
+                        initializer
+                    };
 
                 let new_stmt: ast::Stmt = match kind {
                     ExtractionKind::Variable => {
@@ -945,6 +958,67 @@ fn foo() {
     foo(VAR_NAME);
 }"#,
             "Extract into constant",
+        );
+    }
+
+    #[test]
+    fn extract_const_self() {
+        check_assist_by_label(
+            extract_variable,
+            r#"
+struct Point { x: i32 }
+impl Point {
+    fn origin() -> Self { $0Self { x: 0 }$0 }
+}"#,
+            r#"
+struct Point { x: i32 }
+impl Point {
+    fn origin() -> Self { const $0POINT: Point = Point { x: 0 }; POINT }
+}"#,
+            "Extract into constant",
+        );
+    }
+
+    #[test]
+    fn extract_const_preserves_nested_impl_self() {
+        check_assist_by_label(
+            extract_variable,
+            r#"
+struct Outer;
+impl Outer {
+    fn f() -> i32 {
+        $0{ struct Inner; impl Inner { fn new() -> Self { Self } } 1 }$0
+    }
+}"#,
+            r#"
+struct Outer;
+impl Outer {
+    fn f() -> i32 {
+        const $0VAR_NAME: i32 = { struct Inner; impl Inner { fn new() -> Self { Self } } 1 };
+        VAR_NAME
+    }
+}"#,
+            "Extract into constant",
+        );
+    }
+
+    #[test]
+    fn extract_static_self() {
+        check_assist_by_label(
+            extract_variable,
+            r#"
+#[derive(Clone, Copy)]
+struct Point<T> { x: T }
+impl Point<i32> {
+    fn origin() -> Self { $0Self { x: 0 }$0 }
+}"#,
+            r#"
+#[derive(Clone, Copy)]
+struct Point<T> { x: T }
+impl Point<i32> {
+    fn origin() -> Self { static $0POINT: Point<i32> = Point { x: 0 }; POINT }
+}"#,
+            "Extract into static",
         );
     }
 
