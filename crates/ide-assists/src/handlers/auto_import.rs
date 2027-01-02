@@ -2133,4 +2133,47 @@ m! {Instant}
 "#,
         );
     }
+
+    #[test]
+    fn specific_trait_impl() {
+        check_assist(
+            auto_import,
+            r#"
+mod module {
+    pub struct Foo<T>(pub T);
+
+    pub trait Trait {
+        fn method();
+    }
+
+    impl Trait for Foo<u8> {
+        fn method() {}
+    }
+}
+
+fn main() {
+    module::Foo::method$0();
+}
+        "#,
+            r#"
+use module::Trait;
+
+mod module {
+    pub struct Foo<T>(pub T);
+
+    pub trait Trait {
+        fn method();
+    }
+
+    impl Trait for Foo<u8> {
+        fn method() {}
+    }
+}
+
+fn main() {
+    module::Foo::method();
+}
+        "#,
+        );
+    }
 }

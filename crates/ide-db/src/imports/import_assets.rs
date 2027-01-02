@@ -1047,12 +1047,12 @@ fn path_import_candidate<'db>(
             }
             Some(PathResolution::Def(ModuleDef::Adt(assoc_item_path))) => {
                 ImportCandidate::TraitAssocItem(TraitImportCandidate {
-                    receiver_ty: assoc_item_path.ty(sema.db),
+                    receiver_ty: assoc_item_path.ty(sema.db).instantiate_with_errors(sema.db),
                     assoc_item_name: name,
                 })
             }
             Some(PathResolution::Def(ModuleDef::TypeAlias(alias))) => {
-                let ty = alias.ty(sema.db);
+                let ty = alias.ty(sema.db).instantiate_with_errors(sema.db);
                 if ty.as_adt().is_some() {
                     ImportCandidate::TraitAssocItem(TraitImportCandidate {
                         receiver_ty: ty,
