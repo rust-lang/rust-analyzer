@@ -56,7 +56,7 @@ use hir_def::{
     expr_store::ExpressionStore,
     hir::{
         BindingAnnotation, BindingId, Expr, ExprId, ExprOrPatId, LabelId, Pat,
-        generics::{GenericParams, LifetimeParamData, TypeOrConstParamData, TypeParamProvenance},
+        generics::{GenericParams, TypeOrConstParamData, TypeParamProvenance},
     },
     item_tree::ImportAlias,
     lang_item::LangItemTarget,
@@ -105,7 +105,6 @@ use stdx::{format_to, impl_from, never};
 use syntax::{
     AstNode, AstPtr, SmolStr, SyntaxNode, SyntaxNodePtr, TextRange, ToSmolStr,
     ast::{self, HasName as _, HasVisibility as _},
-    format_smolstr,
 };
 use triomphe::{Arc, ThinArc};
 
@@ -1224,24 +1223,6 @@ impl Adt {
             Adt::Union(u) => u.name(db),
             Adt::Enum(e) => e.name(db),
         }
-    }
-
-    /// Returns the lifetime of the DataType
-    pub fn lifetime(&self, db: &dyn HirDatabase) -> Option<LifetimeParamData> {
-        let resolver = match self {
-            Adt::Struct(s) => s.id.resolver(db),
-            Adt::Union(u) => u.id.resolver(db),
-            Adt::Enum(e) => e.id.resolver(db),
-        };
-        resolver
-            .generic_params()
-            .and_then(|gp| {
-                gp.iter_early_bound_lt()
-                    // there should only be a single lifetime
-                    // but `Arena` requires to use an iterator
-                    .nth(0)
-            })
-            .map(|arena| arena.1.clone())
     }
 
     pub fn as_struct(&self) -> Option<Struct> {
@@ -5334,25 +5315,10 @@ impl<'db> Type<'db> {
         }
     }
 
-    /// Iterates its type and const arguments
+    /// Returns the lifetime, type and const arguments of this ADT in declaration order.
     ///
-    /// It iterates the actual type and const arguments when concrete types
-    /// are used and otherwise the generic names.
-    ///
-    /// For code, such as:
-    /// ```text
-    /// struct Foo<T, const U: usize, const X: usize>
-    ///
-    /// impl<U> Foo<String, U, 12>
-    /// ```
-    ///
-    /// It iterates:
-    /// ```text
-    /// - "String"
-    /// - "U"
-    /// - "12"
-    /// ```
-    pub fn type_and_const_arguments<'a>(
+    /// For example, for `impl<'x, U> Foo<'x, U, 12>` this yields `"'x"`, `"U"` and `"12"`.
+    pub fn generic_parameters<'a>(
         &'a self,
         db: &'a dyn HirDatabase,
         display_target: DisplayTarget,
@@ -5363,32 +5329,7 @@ impl<'db> Type<'db> {
             .as_adt()
             .into_iter()
             .flat_map(|(_, substs)| substs.iter())
-            .filter_map(move |arg| match arg.kind() {
-                rustc_type_ir::GenericArgKind::Type(ty) => {
-                    Some(format_smolstr!("{}", ty.display(db, display_target)))
-                }
-                rustc_type_ir::GenericArgKind::Const(const_) => {
-                    Some(format_smolstr!("{}", const_.display(db, display_target)))
-                }
-                rustc_type_ir::GenericArgKind::Lifetime(_) => None,
-            })
-    }
-
-    /// Combines lifetime indicators, type and constant parameters into a single `Iterator`
-    pub fn generic_parameters<'a>(
-        &'a self,
-        db: &'a dyn HirDatabase,
-        display_target: DisplayTarget,
-    ) -> impl Iterator<Item = SmolStr> + 'a {
-        // iterate the lifetime
-        self.as_adt()
-            .and_then(|a| {
-                // Lifetimes do not need edition-specific handling as they cannot be escaped.
-                a.lifetime(db).map(|lt| lt.name.display(db, Edition::Edition2015).to_smolstr())
-            })
-            .into_iter()
-            // add the type and const parameters
-            .chain(self.type_and_const_arguments(db, display_target))
+            .map(move |arg| arg.display(db, display_target).to_smolstr())
     }
 
     pub fn iterate_method_candidates_with_traits<T>(

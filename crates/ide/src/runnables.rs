@@ -979,6 +979,48 @@ impl Data<'a> {
     }
 
     #[test]
+    fn doctest_multiple_lifetimes() {
+        let (analysis, file_id) = fixture::file(
+            r#"
+struct Foo<'a, 'b, T, const N: usize>(&'a (), &'b (), [T; N]);
+
+/// ```
+/// let x = 1;
+/// ```
+impl<'x, 'y, U, const M: usize> Foo<'x, 'y, U, M> {
+    /// ```
+    /// let x = 2;
+    /// ```
+    fn method(self) {}
+}
+
+impl<'x> Foo<'x, 'static, i32, 3> {
+    /// ```
+    /// let x = 3;
+    /// ```
+    fn partly_static(self) {}
+}
+"#,
+        );
+        let runnables = analysis.runnables(file_id).unwrap();
+        let ids = runnables
+            .iter()
+            .filter_map(|runnable| match &runnable.kind {
+                super::RunnableKind::DocTest { test_id } => Some(test_id.to_string()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        expect![[r#"
+            [
+                "Foo<'x,'y,U,M>",
+                "Foo<'x,'y,U,M>::method",
+                "Foo<'x,'static,i32,3>::partly_static",
+            ]
+        "#]]
+        .assert_debug_eq(&ids);
+    }
+
+    #[test]
     fn test_runnables_doc_test_in_impl_with_lifetime_and_types() {
         check(
             r#"

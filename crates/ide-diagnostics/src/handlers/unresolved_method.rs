@@ -270,6 +270,30 @@ fn main() {
     }
 
     #[test]
+    fn test_assoc_func_fix_multiple_lifetimes() {
+        check_fix(
+            r#"
+struct Foo<'a, 'b, T>(&'a T, &'b T);
+impl<'a, 'b, T> Foo<'a, 'b, T> {
+    fn foo() {}
+}
+fn f<'x, 'y>(x: Foo<'x, 'y, i32>) {
+    x.foo()$0;
+}
+"#,
+            r#"
+struct Foo<'a, 'b, T>(&'a T, &'b T);
+impl<'a, 'b, T> Foo<'a, 'b, T> {
+    fn foo() {}
+}
+fn f<'x, 'y>(x: Foo<'x, 'y, i32>) {
+    Foo::<'_, '_, i32>::foo();
+}
+"#,
+        );
+    }
+
+    #[test]
     fn smoke_test() {
         check_diagnostics(
             r#"
