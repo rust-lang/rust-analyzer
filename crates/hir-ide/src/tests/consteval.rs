@@ -1226,6 +1226,22 @@ fn pattern_matching_range() {
 }
 
 #[test]
+fn pattern_matching_exclusive_range() {
+    check_number(
+        r#"
+    const fn f(x: i32) -> i32 {
+        match x {
+            0..0x80 => 1,
+            _ => 2,
+        }
+    }
+    const GOAL: i32 = f(0x7f) + 10 * f(0x80);
+            "#,
+        21,
+    );
+}
+
+#[test]
 fn pattern_matching_slice() {
     check_number(
         r#"
