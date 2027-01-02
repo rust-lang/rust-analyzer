@@ -5,6 +5,7 @@ use hir_def::{
     signatures::VariantFields,
 };
 use rustc_type_ir::inherent::{IntoKind, Ty as _};
+use syntax::ast::RangeOp;
 
 use crate::{
     BindingMode, ByRef,
@@ -205,7 +206,7 @@ impl<'db> MirLowerCtx<'_, 'db> {
                     mode,
                 )?
             }
-            Pat::Range { start, end, range_type: _ } => {
+            Pat::Range { start, end, range_type } => {
                 let mut add_check = |l: &ExprId, binop| -> Result<'db, ()> {
                     let lv =
                         self.lower_literal_or_const_to_operand(self.infer.pat_ty(pattern), l)?;
@@ -240,7 +241,11 @@ impl<'db> MirLowerCtx<'_, 'db> {
                         add_check(start, BinOp::Le)?;
                     }
                     if let Some(end) = end {
-                        add_check(end, BinOp::Ge)?;
+                        let end_op = match range_type {
+                            RangeOp::Inclusive => BinOp::Ge,
+                            RangeOp::Exclusive => BinOp::Gt,
+                        };
+                        add_check(end, end_op)?;
                     }
                 }
                 (current, current_else)
